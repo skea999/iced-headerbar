@@ -97,14 +97,14 @@ dark configuration uses `Theme::Dark`.
 
 | Feature | Default | Effect |
 |---------|---------|--------|
-| `widget` | yes | Enables `HeaderBar`, `iced_theme`, `parse_color`, `header_bar_style`, `header_button_style`, and optional `iced` 0.14 with minimal `wayland` + `thread-pool` features. The consuming application selects its renderer/runtime backend through its own `iced` dependency (feature unification is additive). |
+| `widget` | yes | Enables `HeaderBar`, `iced_theme`, `parse_color`, `header_bar_style`, `header_button_style`, and optional `iced` 0.14 with minimal `wayland` + `thread-pool` + `tiny-skia` features. The consuming application selects its renderer/runtime backend through its own `iced` dependency (feature unification is additive). |
 | none | no | `--no-default-features` builds only the pure GTK4 reader, layout parser, and color types with no `iced` dependency. |
 
 ## Usage
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.1" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.2" }
 ```
 
 ```rust
@@ -132,7 +132,7 @@ For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.1", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.2", default-features = false }
 ```
 
 ## Prerequisites and platform

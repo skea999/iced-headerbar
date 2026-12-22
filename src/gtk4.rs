@@ -284,6 +284,21 @@ fn parse_gtk_css(css: &str) -> (Option<bool>, Option<Gtk4Colors>) {
     (color_scheme, colors)
 }
 
+fn consume_quoted(bytes: &[u8], index: &mut usize, quote: &mut Option<u8>) -> bool {
+    let Some(delimiter) = *quote else {
+        return false;
+    };
+    match bytes.get(*index) {
+        Some(b'\\') => *index = (*index + 2).min(bytes.len()),
+        Some(byte) if *byte == delimiter => {
+            *quote = None;
+            *index += 1;
+        }
+        _ => *index += 1,
+    }
+    true
+}
+
 fn strip_css_comments(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
     let mut output: Option<String> = None;
@@ -291,18 +306,10 @@ fn strip_css_comments(input: &str) -> Cow<'_, str> {
     let mut quote: Option<u8> = None;
     let mut index = 0;
     while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(delimiter) = quote {
-            if byte == b'\\' {
-                index = (index + 2).min(bytes.len());
-                continue;
-            }
-            if byte == delimiter {
-                quote = None;
-            }
-            index += 1;
+        if consume_quoted(bytes, &mut index, &mut quote) {
             continue;
         }
+        let byte = bytes[index];
         match byte {
             b'"' | b'\'' => {
                 quote = Some(byte);
@@ -349,18 +356,10 @@ fn visit_css_declarations<'a>(css: &'a str, mut visit: impl FnMut(&'a str, bool)
     let mut brace_depth = 0_usize;
     let mut block = CssBlock::Top;
     while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(delimiter) = quote {
-            if byte == b'\\' {
-                index = (index + 2).min(bytes.len());
-                continue;
-            }
-            if byte == delimiter {
-                quote = None;
-            }
-            index += 1;
+        if consume_quoted(bytes, &mut index, &mut quote) {
             continue;
         }
+        let byte = bytes[index];
         match byte {
             b'/' if statement_start.is_none()
                 && in_declaration_context(block, brace_depth)
@@ -757,14 +756,19 @@ fn parse_rgb_call(is_rgba: bool, inner: &str) -> Option<Rgba> {
     })
 }
 
+fn parse_percent(text: &str) -> Option<f32> {
+    let percent = text.trim().strip_suffix('%')?;
+    let value = percent.trim().parse::<f32>().ok()?;
+    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+        return None;
+    }
+    Some(value / 100.0)
+}
+
 fn parse_channel(text: &str) -> Option<u8> {
     let text = text.trim();
-    if let Some(percent) = text.strip_suffix('%') {
-        let value = percent.trim().parse::<f32>().ok()?;
-        if !value.is_finite() || !(0.0..=100.0).contains(&value) {
-            return None;
-        }
-        return Some((value / 100.0 * 255.0).round() as u8);
+    if let Some(ratio) = parse_percent(text) {
+        return Some((ratio * 255.0).round() as u8);
     }
     let value = text.parse::<f32>().ok()?;
     if !value.is_finite() || !(0.0..=255.0).contains(&value) {
@@ -780,12 +784,8 @@ fn parse_alpha_u8(text: &str) -> Option<u8> {
 
 fn parse_unit_interval(text: &str) -> Option<f32> {
     let text = text.trim();
-    if let Some(percent) = text.strip_suffix('%') {
-        let value = percent.trim().parse::<f32>().ok()?;
-        if !value.is_finite() || !(0.0..=100.0).contains(&value) {
-            return None;
-        }
-        return Some(value / 100.0);
+    if let Some(ratio) = parse_percent(text) {
+        return Some(ratio);
     }
     let value = text.parse::<f32>().ok()?;
     if !value.is_finite() || !(0.0..=1.0).contains(&value) {

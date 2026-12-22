@@ -545,12 +545,12 @@ fn css_declarations_respect_strings_comments_blocks_and_root_scope() {
     let home = case("css-string-palette");
     let css = r#"
 .x {
-  --a: "@define-color headerbar_bg_color #010203;";
-  --b: "@define-color headerbar_fg_color #040506;";
-  --c: "@define-color accent_bg_color #070809;";
-  --d: "@define-color success_color #0a0b0c;";
-  --e: "@define-color warning_color #0d0e0f;";
-  --f: "@define-color error_color #101112;";
+    --a: "@define-color headerbar_bg_color #010203;";
+    --b: "@define-color headerbar_fg_color #040506;";
+    --c: "@define-color accent_bg_color #070809;";
+    --d: "@define-color success_color #0a0b0c;";
+    --e: "@define-color warning_color #0d0e0f;";
+    --f: "@define-color error_color #101112;";
 }
 "#;
     write_gtk4(&home, "", css);
