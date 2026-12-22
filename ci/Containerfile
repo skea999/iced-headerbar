@@ -1,0 +1,68 @@
+# iced-headerbar CI/dev image (Alpine 3.24, musl).
+#
+# One image runs the full blocking gate, static analysis, and SBOM generation.
+# The host is never used for builds or tests.
+#
+#   docker build -t iced-headerbar-ci:1 -f ci/Containerfile .
+#   docker run --rm --network=host --user "$(id -u):$(id -g)" \
+#     --cap-drop=ALL --security-opt=no-new-privileges --read-only \
+#     --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+#     -v "$PWD:/work:ro" -v "$PWD/artifacts:/work/artifacts:rw" \
+#     -w /work -e HOME=/work/artifacts/home \
+#     -e RUSTUP_HOME=/opt/rustup -e CARGO_HOME=/work/artifacts/cargo-home \
+#     iced-headerbar-ci:1 sh scripts/verify.sh
+# Remaining floating inputs (do not invent hashes): the alpine:3.24 tag floats
+# over 3.24 point releases, base-repo apk packages are unversioned, and
+# @edge-main/@edge are rolling repositories.
+FROM alpine:3.24
+
+RUN apk add --no-cache \
+    bash ca-certificates curl file git nodejs npm tar \
+    build-base openssl-dev pkgconf \
+    fontconfig-dev freetype-dev libxkbcommon-dev \
+    wayland-dev wayland-protocols \
+    vulkan-loader-dev mesa-dev \
+    libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+    rustup \
+    cargo-deny cargo-audit cargo-cyclonedx \
+    typos taplo zizmor actionlint shellcheck shfmt editorconfig-checker \
+    && rm -rf /var/cache/apk/*
+
+# Edge is used only for tools absent from 3.24 and for the pinned musl 1.2.6-r7
+# CVE-2026-107891 fix while Alpine 3.24 base still ships musl 1.2.6-r3.
+# Musl packages are pinned to that exact revision; the other @edge tools
+# (gitleaks, cargo-geiger, cargo-machete) are not version-pinned.
+RUN printf '%s\n' \
+      '@edge-main https://dl-cdn.alpinelinux.org/alpine/edge/main' \
+      '@edge https://dl-cdn.alpinelinux.org/alpine/edge/testing' \
+      >> /etc/apk/repositories
+
+RUN apk add --no-cache \
+    musl@edge-main=1.2.6-r7 musl-dev@edge-main=1.2.6-r7 \
+    musl-utils@edge-main=1.2.6-r7 \
+    gitleaks@edge cargo-geiger@edge cargo-machete@edge \
+    && rm -rf /var/cache/apk/*
+
+# Pinned toolchain, matching rust-toolchain.toml. Install under /opt so the
+# runtime image can drop root while keeping the toolchain readable/executable.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN mkdir -p /opt/rustup /opt/cargo \
+    && rustup-init -y --no-modify-path --profile minimal \
+      --default-toolchain 1.89.0 -c clippy -c rustfmt \
+    && d=/opt/rustup/toolchains/1.89.0-x86_64-unknown-linux-musl/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained \
+    && cp /usr/lib/libc.a /usr/lib/crt1.o /usr/lib/Scrt1.o /usr/lib/rcrt1.o /usr/lib/crti.o /usr/lib/crtn.o "$d"/ \
+    && chmod -R a+rX /opt/rustup /opt/cargo
+
+RUN addgroup -g 1000 builder \
+    && adduser -D -u 1000 -G builder -h /home/builder -s /bin/sh builder \
+    && mkdir -p /home/builder/.cargo \
+    && chown -R builder:builder /home/builder
+
+ENV HOME=/home/builder CARGO_HOME=/home/builder/.cargo
+ENV PATH="/opt/cargo/bin:${PATH}"
+ENV CARGO_TARGET_DIR=/work/artifacts/target
+
+RUN npm install -g jscpd@4.3.0 markdownlint-cli2@0.24.0 \
+    && npm cache clean --force
+
+USER builder

@@ -5,7 +5,9 @@
 [advisories]
 version = 2
 yanked = "deny"
-# Reviewed 2026-12-22; review by 2027-06-15.
+# Reviewed: 2026-12-22
+# Review-by: 2027-06-15
+# Reviewed rationale:
 # - RUSTSEC-2026-0192: ttf-parser unmaintained via cosmic-text/ab_glyph/winit;
 #   no patched upstream release in the pinned iced dependency graph.
 ignore = [ "RUSTSEC-2026-0192" ]

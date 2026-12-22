@@ -16,60 +16,87 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
+  CI_IMAGE: iced-headerbar-ci:ci
 
 jobs:
   verify:
-    name: Verify (Rust 1.89 MSRV)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container: rust:1.89-bookworm@sha256:948f9b08a66e7fe01b03a98ef1c7568292e07ec2e4fe90d88c07bb14563c84ff
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Install native build dependencies
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v3
+
+      - name: Build the CI image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v6
+        with:
+          context: .
+          file: ci/Containerfile
+          load: true
+          push: false
+          tags: ${{ env.CI_IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create writable artifact directories
         run: |
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-dev \
-            libwayland-dev \
-            libfontconfig-dev \
-            libfreetype-dev \
-            libx11-dev \
-            libxcursor-dev \
-            libxrandr-dev \
-            libxi-dev \
-            libvulkan-dev
-          rm -rf /var/lib/apt/lists/*
+          set -eu
+          artifacts_dir="$RUNNER_TEMP/iced-headerbar-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
+          rm -rf "$artifacts_dir"
+          mkdir -p "$artifacts_dir/home" "$artifacts_dir/cargo-home"
+          chmod 700 "$artifacts_dir" "$artifacts_dir/home" "$artifacts_dir/cargo-home"
 
-      - name: Install cargo-deny
-        run: cargo install --locked cargo-deny --version 0.18.6
+      - name: Restore Cargo download cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/iced-headerbar-artifacts/cargo-home/registry/index
+            ${{ runner.temp }}/iced-headerbar-artifacts/cargo-home/registry/cache
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock', 'ci/Containerfile', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
 
-      - name: Format
-        run: cargo fmt --all -- --check
+      - name: Verify in the container
+        run: |
+          set -eu
+          artifacts_dir="$RUNNER_TEMP/iced-headerbar-artifacts"
+          if [ -L "$artifacts_dir" ] || [ ! -d "$artifacts_dir" ]; then
+            echo "artifacts directory must be a real directory" >&2
+            exit 1
+          fi
+          docker run --rm --network=host \
+            --user "$(id -u):$(id -g)" \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            -v "$PWD:/work:ro" \
+            -v "$artifacts_dir:/work/artifacts:rw" \
+            -w /work \
+            -e CI=true \
+            -e HOME=/work/artifacts/home \
+            -e RUSTUP_HOME=/opt/rustup \
+            -e CARGO_HOME=/work/artifacts/cargo-home \
+            "$CI_IMAGE" \
+            sh -c 'mkdir -p "$HOME" && git config --global --add safe.directory /work && sh scripts/verify.sh'
 
-      - name: Test default features
-        run: cargo test --locked --all-targets
-
-      - name: Test pure reader without iced
-        run: cargo test --locked --no-default-features --all-targets
-
-      - name: Doc tests
-        run: cargo test --locked --doc
-
-      - name: Clippy default features
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
-
-      - name: Clippy pure reader
-        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
-
-      - name: Docs
-        run: cargo doc --locked --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
-
-      - name: Dependency licenses, bans, sources, and advisories
-        run: cargo deny check advisories bans licenses sources
+      - name: Show the latest run summary
+        if: always()
+        run: |
+          artifacts_dir="$RUNNER_TEMP/iced-headerbar-artifacts"
+          if [ -L "$artifacts_dir" ]; then
+            echo "artifacts directory must not be a symlink" >&2
+            exit 1
+          fi
+          latest=$(find "$artifacts_dir/container-dev" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)
+          if [ -n "$latest" ]; then
+            echo "Artifacts: $latest"
+            find "$latest" -maxdepth 2 -type f | sort | head -50
+          fi
