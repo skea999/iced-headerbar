@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 skea999
 //! Shared temporary-directory helpers for integration tests.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Create a clean directory under Cargo's target temp root.
 pub fn case_dir(namespace: &str, name: &str) -> PathBuf {
@@ -11,16 +13,4 @@ pub fn case_dir(namespace: &str, name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create case directory");
     directory
-}
-
-/// Unix permission bits for a path.
-#[cfg(unix)]
-#[allow(dead_code)]
-pub fn file_mode(path: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path)
-        .expect("file metadata")
-        .permissions()
-        .mode()
-        & 0o777
 }

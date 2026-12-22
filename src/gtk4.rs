@@ -1,22 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 skea999
 //! Pure Rust GTK4 appearance reader.
 //!
 //! Reads `${config_home}/gtk-4.0/settings.ini` and
 //! `${config_home}/gtk-4.0/gtk.css` with bounded, no-follow, nonblocking
 //! regular-file reads. No GTK or C bindings are used.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 
 use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
 use rustix::io::Errno;
 
+use crate::color::{Rgba, named_color, parse_hex};
 use crate::layout::WindowButtonLayout;
 
 /// Maximum bytes accepted from each GTK4 configuration file.
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 
-/// Resolution depth cap for `@name` color references.
+/// Resolution depth cap for color references and nested color functions.
 const MAX_COLOR_REF_DEPTH: usize = 32;
 
 const SETTINGS_DIR: &str = "gtk-4.0";
@@ -26,33 +32,52 @@ const CSS_FILE: &str = "gtk.css";
 /// Six-color palette extracted from GTK4 `@define-color` variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gtk4Colors {
+    /// Normalized background color from `headerbar_bg_color`, `window_bg_color`,
+    /// or `theme_bg_color`.
     pub background: String,
+    /// Normalized foreground color from `headerbar_fg_color`,
+    /// `window_fg_color`, or `theme_fg_color`.
     pub foreground: String,
+    /// Normalized primary color from `accent_bg_color` or
+    /// `theme_selected_bg_color`.
     pub primary: String,
+    /// Normalized success color from `success_color`.
     pub success: String,
+    /// Normalized warning color from `warning_color`.
     pub warning: String,
+    /// Normalized error color from `destructive_bg_color`, `error_bg_color`,
+    /// or `error_color`.
     pub error: String,
 }
 
 /// GTK4 appearance state read from `settings.ini` and `gtk.css`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Gtk4Appearance {
+    /// Whether at least one GTK4 configuration file was read successfully.
     pub present: bool,
+    /// Whether dark mode is selected. `gtk.css` `color-scheme` overrides
+    /// `gtk-application-prefer-dark-theme` when present.
     pub dark: bool,
+    /// Complete six-color palette from `gtk.css`, when all entries resolve.
     pub colors: Option<Gtk4Colors>,
+    /// Window button layout from `gtk-decoration-layout`.
     pub buttons: WindowButtonLayout,
+    /// Raw `gtk-theme-name` value, when present and non-empty.
     pub theme_name: Option<String>,
+    /// Raw `gtk-font-name` value, when present and non-empty.
     pub font_name: Option<String>,
 }
 
 /// Read GTK4 appearance under `config_home`.
 ///
-/// Missing files are absent. Invalid paths, symlinks, non-regular files,
-/// oversized files, and read errors fall back to defaults or `None`.
+/// The caller resolves `${XDG_CONFIG_HOME:-$HOME/.config}` and passes it as
+/// `config_home`; relative paths, `.`/`..` components, symlinks, non-regular
+/// files, oversized files, and read errors fall back to defaults or `None`.
+/// An empty valid file still counts as present. Cache the returned value in
+/// the application state instead of calling this per frame.
 #[must_use]
 pub fn read_gtk4_appearance(config_home: &Path) -> Gtk4Appearance {
-    let settings_text = read_config_file(config_home, &[SETTINGS_DIR, SETTINGS_FILE]);
-    let css_text = read_config_file(config_home, &[SETTINGS_DIR, CSS_FILE]);
+    let (settings_text, css_text) = read_gtk4_files(config_home);
     let present = settings_text.is_some() || css_text.is_some();
     let settings = settings_text
         .as_deref()
@@ -73,35 +98,28 @@ pub fn read_gtk4_appearance(config_home: &Path) -> Gtk4Appearance {
     }
 }
 
-fn read_config_file(config_home: &Path, parts: &[&str]) -> Option<String> {
-    let bytes = read_regular_file(config_home, parts)?;
-    String::from_utf8(bytes).ok()
+fn read_gtk4_files(config_home: &Path) -> (Option<String>, Option<String>) {
+    let Some(root) = open_config_root(config_home) else {
+        return (None, None);
+    };
+    let Ok(dir) = openat(
+        &root,
+        SETTINGS_DIR,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
+        return (None, None);
+    };
+    (
+        read_text_file(&dir, SETTINGS_FILE),
+        read_text_file(&dir, CSS_FILE),
+    )
 }
 
-fn read_regular_file(config_home: &Path, parts: &[&str]) -> Option<Vec<u8>> {
-    if !config_home.is_absolute() || parts.is_empty() {
-        return None;
-    }
-    let (file_name, directories) = parts.split_last()?;
-    if !valid_component(file_name) {
-        return None;
-    }
-    let mut dir = open_config_root(config_home)?;
-    for directory in directories {
-        if !valid_component(directory) {
-            return None;
-        }
-        dir = openat(
-            &dir,
-            *directory,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .ok()?;
-    }
+fn read_text_file(dir: &OwnedFd, file_name: &str) -> Option<String> {
     let file = openat(
-        &dir,
-        *file_name,
+        dir,
+        file_name,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -110,8 +128,11 @@ fn read_regular_file(config_home: &Path, parts: &[&str]) -> Option<Vec<u8>> {
     if !matches!(FileType::from_raw_mode(stat.st_mode), FileType::RegularFile) {
         return None;
     }
-    let mut bytes = Vec::new();
-    let mut buffer = [0_u8; 8192];
+    if stat.st_size > MAX_CONFIG_BYTES as i64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(stat.st_size.max(0) as usize);
+    let mut buffer = [0_u8; 64 * 1024];
     loop {
         match rustix::io::read(&file, &mut buffer) {
             Ok(0) => break,
@@ -125,7 +146,7 @@ fn read_regular_file(config_home: &Path, parts: &[&str]) -> Option<Vec<u8>> {
             Err(_) => return None,
         }
     }
-    Some(bytes)
+    String::from_utf8(bytes).ok()
 }
 
 fn open_config_root(config_home: &Path) -> Option<OwnedFd> {
@@ -137,11 +158,10 @@ fn open_config_root(config_home: &Path) -> Option<OwnedFd> {
         match component {
             Component::RootDir => {}
             Component::Normal(name) => {
-                let name = name.to_str()?;
                 if !valid_component(name) {
                     return None;
                 }
-                names.push(name.to_owned());
+                names.push(name);
             }
             _ => return None,
         }
@@ -155,7 +175,7 @@ fn open_config_root(config_home: &Path) -> Option<OwnedFd> {
     for name in names {
         dir = openat(
             &dir,
-            name.as_str(),
+            name,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
@@ -164,8 +184,13 @@ fn open_config_root(config_home: &Path) -> Option<OwnedFd> {
     Some(dir)
 }
 
-fn valid_component(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
+fn valid_component(name: &OsStr) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes != b"."
+        && bytes != b".."
+        && !bytes.contains(&b'/')
+        && !bytes.contains(&0)
 }
 
 #[derive(Default)]
@@ -185,8 +210,10 @@ fn parse_settings_ini(contents: &str) -> ParsedSettings {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
-        if line.starts_with('[') && line.ends_with(']') {
-            in_settings = line.len() >= 2 && line[1..line.len() - 1].trim() == "Settings";
+        if line.starts_with('[') {
+            in_settings = line.len() >= 2
+                && line.ends_with(']')
+                && line[1..line.len() - 1].trim() == "Settings";
             continue;
         }
         if !in_settings {
@@ -243,46 +270,213 @@ fn parse_bool(value: &str) -> Option<bool> {
 
 fn parse_gtk_css(css: &str) -> (Option<bool>, Option<Gtk4Colors>) {
     let cleaned = strip_css_comments(css);
-    let mut definitions = BTreeMap::new();
+    let mut definitions: BTreeMap<&str, &str> = BTreeMap::new();
     let mut color_scheme = None;
-    for statement in cleaned.split(';') {
-        let statement = statement.trim();
-        if statement.is_empty() {
-            continue;
-        }
-        if let Some((name, value)) = parse_define_color(statement) {
+    visit_css_declarations(&cleaned, |statement, in_root| {
+        if !in_root && let Some((name, value)) = parse_define_color(statement) {
             definitions.insert(name, value);
         }
         if let Some(dark) = parse_color_scheme(statement) {
             color_scheme = Some(dark);
         }
-    }
+    });
     let colors = build_colors(&definitions);
     (color_scheme, colors)
 }
 
-fn strip_css_comments(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = rest.find("/*") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("*/") {
-            output.push(' ');
-            rest = &after[end + 2..];
-        } else {
-            rest = "";
-            break;
+fn strip_css_comments(input: &str) -> Cow<'_, str> {
+    let bytes = input.as_bytes();
+    let mut output: Option<String> = None;
+    let mut copied_until = 0;
+    let mut quote: Option<u8> = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index = (index + 2).min(bytes.len());
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => {
+                quote = Some(byte);
+                index += 1;
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                let start = index;
+                index += 2;
+                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                {
+                    index += 1;
+                }
+                index = (index + 2).min(bytes.len());
+                let out = output.get_or_insert_with(|| String::with_capacity(input.len()));
+                out.push_str(&input[copied_until..start]);
+                out.push(' ');
+                copied_until = index;
+            }
+            _ => index += 1,
         }
     }
-    output.push_str(rest);
-    output
+    match output {
+        None => Cow::Borrowed(input),
+        Some(mut out) => {
+            out.push_str(&input[copied_until..]);
+            Cow::Owned(out)
+        }
+    }
 }
 
-fn parse_define_color(statement: &str) -> Option<(String, String)> {
-    let (_, rest) = statement.split_once("@define-color")?;
-    let first = rest.chars().next()?;
-    if !first.is_whitespace() {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CssBlock {
+    Top,
+    Root,
+    Ignored,
+}
+
+fn visit_css_declarations<'a>(css: &'a str, mut visit: impl FnMut(&'a str, bool)) {
+    let bytes = css.as_bytes();
+    let mut index = 0;
+    let mut statement_start: Option<usize> = None;
+    let mut quote: Option<u8> = None;
+    let mut paren_depth = 0_usize;
+    let mut brace_depth = 0_usize;
+    let mut block = CssBlock::Top;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                index = (index + 2).min(bytes.len());
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'/' if statement_start.is_none()
+                && in_declaration_context(block, brace_depth)
+                && bytes.get(index + 1) == Some(&b'/') =>
+            {
+                index += 2;
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'"' | b'\'' => {
+                if in_declaration_context(block, brace_depth) && statement_start.is_none() {
+                    statement_start = Some(index);
+                }
+                quote = Some(byte);
+                index += 1;
+            }
+            b'(' => {
+                if in_declaration_context(block, brace_depth) && statement_start.is_none() {
+                    statement_start = Some(index);
+                }
+                paren_depth += 1;
+                index += 1;
+            }
+            b')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                index += 1;
+            }
+            b'{' => {
+                if brace_depth == 0 {
+                    let prelude = statement_start
+                        .map(|start| css[start..index].trim())
+                        .unwrap_or("");
+                    block = if prelude.eq_ignore_ascii_case(":root") {
+                        CssBlock::Root
+                    } else {
+                        CssBlock::Ignored
+                    };
+                    brace_depth = 1;
+                } else {
+                    brace_depth += 1;
+                }
+                statement_start = None;
+                paren_depth = 0;
+                index += 1;
+            }
+            b'}' => {
+                if brace_depth > 0 {
+                    if brace_depth == 1 {
+                        if block == CssBlock::Root {
+                            flush_statement(css, &mut statement_start, index, true, &mut visit);
+                        }
+                        block = CssBlock::Top;
+                    }
+                    brace_depth -= 1;
+                }
+                statement_start = None;
+                paren_depth = 0;
+                index += 1;
+            }
+            b';' if paren_depth == 0
+                && (brace_depth == 0 || (block == CssBlock::Root && brace_depth == 1)) =>
+            {
+                flush_statement(
+                    css,
+                    &mut statement_start,
+                    index,
+                    block == CssBlock::Root,
+                    &mut visit,
+                );
+                index += 1;
+            }
+            _ => {
+                if in_declaration_context(block, brace_depth)
+                    && statement_start.is_none()
+                    && !byte.is_ascii_whitespace()
+                {
+                    statement_start = Some(index);
+                }
+                index += 1;
+            }
+        }
+    }
+    if matches!(block, CssBlock::Top) || (block == CssBlock::Root && brace_depth == 1) {
+        flush_statement(
+            css,
+            &mut statement_start,
+            bytes.len(),
+            block == CssBlock::Root,
+            &mut visit,
+        );
+    }
+}
+
+fn in_declaration_context(block: CssBlock, brace_depth: usize) -> bool {
+    (block == CssBlock::Top && brace_depth == 0) || (block == CssBlock::Root && brace_depth == 1)
+}
+
+fn flush_statement<'a>(
+    css: &'a str,
+    statement_start: &mut Option<usize>,
+    end: usize,
+    in_root: bool,
+    visit: &mut impl FnMut(&'a str, bool),
+) {
+    if let Some(start) = statement_start.take() {
+        let statement = css[start..end].trim();
+        if !statement.is_empty() {
+            visit(statement, in_root);
+        }
+    }
+}
+
+fn parse_define_color(statement: &str) -> Option<(&str, &str)> {
+    let rest = statement.strip_prefix("@define-color")?;
+    if !rest.chars().next()?.is_whitespace() {
         return None;
     }
     let rest = rest.trim_start();
@@ -291,11 +485,11 @@ fn parse_define_color(statement: &str) -> Option<(String, String)> {
     if name.is_empty() || !name.bytes().all(valid_color_ident) {
         return None;
     }
-    let value = value.trim().trim_end_matches('}').trim();
+    let value = value.trim();
     if value.is_empty() {
         return None;
     }
-    Some((name.to_owned(), value.to_owned()))
+    Some((name, value))
 }
 
 fn valid_color_ident(byte: u8) -> bool {
@@ -303,36 +497,25 @@ fn valid_color_ident(byte: u8) -> bool {
 }
 
 fn parse_color_scheme(statement: &str) -> Option<bool> {
-    const KEYWORD: &str = "color-scheme";
-    let mut offset = 0;
-    let mut found = None;
-    while let Some(index) = statement[offset..].find(KEYWORD) {
-        let start = offset + index;
-        let after_keyword = start + KEYWORD.len();
-        let before_is_boundary = statement[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')));
-        if before_is_boundary
-            && let Some(rest) = statement[after_keyword..].trim_start().strip_prefix(':')
-        {
-            let value = rest.trim_start();
-            let token = value
-                .split(|ch: char| ch.is_whitespace() || matches!(ch, '}' | '{' | ';'))
-                .next()
-                .unwrap_or_default();
-            if token.eq_ignore_ascii_case("dark") {
-                found = Some(true);
-            } else if token.eq_ignore_ascii_case("light") {
-                found = Some(false);
-            }
-        }
-        offset = after_keyword;
+    let (property, value) = statement.split_once(':')?;
+    if !property.trim().eq_ignore_ascii_case("color-scheme") {
+        return None;
     }
-    found
+    let token = value
+        .trim()
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, '}' | '{' | ';'))
+        .next()
+        .unwrap_or_default();
+    if token.eq_ignore_ascii_case("dark") {
+        Some(true)
+    } else if token.eq_ignore_ascii_case("light") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
-fn build_colors(definitions: &BTreeMap<String, String>) -> Option<Gtk4Colors> {
+fn build_colors(definitions: &BTreeMap<&str, &str>) -> Option<Gtk4Colors> {
     let background = first_color(
         definitions,
         &["headerbar_bg_color", "window_bg_color", "theme_bg_color"],
@@ -358,10 +541,10 @@ fn build_colors(definitions: &BTreeMap<String, String>) -> Option<Gtk4Colors> {
     })
 }
 
-fn first_color(definitions: &BTreeMap<String, String>, names: &[&str]) -> Option<String> {
+fn first_color(definitions: &BTreeMap<&str, &str>, names: &[&str]) -> Option<String> {
     for name in names {
         let mut stack = Vec::new();
-        if let Some(color) = resolve_color(name, definitions, &mut stack) {
+        if let Some(color) = resolve_color(name, definitions, &mut stack, 0) {
             return Some(color);
         }
     }
@@ -370,10 +553,11 @@ fn first_color(definitions: &BTreeMap<String, String>, names: &[&str]) -> Option
 
 fn resolve_color(
     name: &str,
-    definitions: &BTreeMap<String, String>,
+    definitions: &BTreeMap<&str, &str>,
     stack: &mut Vec<String>,
+    depth: usize,
 ) -> Option<String> {
-    if stack.len() >= MAX_COLOR_REF_DEPTH || stack.iter().any(|item| item == name) {
+    if depth >= MAX_COLOR_REF_DEPTH || stack.iter().any(|item| item == name) {
         return None;
     }
     let raw = definitions.get(name)?.trim();
@@ -383,72 +567,204 @@ fn resolve_color(
             return None;
         }
         stack.push(name.to_owned());
-        let resolved = resolve_color(reference, definitions, stack);
+        let resolved = resolve_color(reference, definitions, stack, depth + 1);
         stack.pop();
         return resolved;
     }
-    normalize_color(raw)
+    parse_color_expression(raw, definitions, stack, depth).map(Rgba::to_hex)
 }
 
-fn normalize_color(value: &str) -> Option<String> {
-    let value = value.trim();
-    if let Some(hex) = value.strip_prefix('#') {
-        if hex.is_empty() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+fn parse_color_expression(
+    raw: &str,
+    definitions: &BTreeMap<&str, &str>,
+    stack: &mut Vec<String>,
+    depth: usize,
+) -> Option<Rgba> {
+    if depth >= MAX_COLOR_REF_DEPTH {
+        return None;
+    }
+    let value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(reference) = value.strip_prefix('@') {
+        let reference = reference.trim();
+        if reference.is_empty() || !reference.bytes().all(valid_color_ident) {
             return None;
         }
-        let body = match hex.len() {
-            3 => {
-                let mut expanded = String::with_capacity(6);
-                for ch in hex.chars() {
-                    expanded.push(ch);
-                    expanded.push(ch);
-                }
-                expanded
-            }
-            6 | 8 => hex.to_owned(),
-            _ => return None,
-        };
-        return Some(format!("#{}", body.to_ascii_lowercase()));
+        return resolve_rgba(reference, definitions, stack, depth + 1);
     }
-    parse_rgb_function(value)
+    if value.starts_with('#') {
+        return parse_hex(value);
+    }
+    if value.eq_ignore_ascii_case("transparent") {
+        return Some(Rgba {
+            red: 0,
+            green: 0,
+            blue: 0,
+            alpha: 0,
+        });
+    }
+    if let Some((name, inner)) = split_function(value) {
+        if name.eq_ignore_ascii_case("rgb") {
+            return parse_rgb_call(false, inner);
+        }
+        if name.eq_ignore_ascii_case("rgba") {
+            return parse_rgb_call(true, inner);
+        }
+        if name.eq_ignore_ascii_case("alpha") {
+            let args = split_args(inner, 2)?;
+            if args.len() != 2 {
+                return None;
+            }
+            let color = parse_color_expression(args[0], definitions, stack, depth + 1)?;
+            let alpha = parse_alpha_u8(args[1])?;
+            return Some(Rgba { alpha, ..color });
+        }
+        if name.eq_ignore_ascii_case("shade") {
+            let args = split_args(inner, 2)?;
+            if args.len() != 2 {
+                return None;
+            }
+            let color = parse_color_expression(args[0], definitions, stack, depth + 1)?;
+            let factor = parse_shade_factor(args[1])?;
+            return Some(Rgba {
+                red: scale_channel(color.red, factor),
+                green: scale_channel(color.green, factor),
+                blue: scale_channel(color.blue, factor),
+                alpha: color.alpha,
+            });
+        }
+        if name.eq_ignore_ascii_case("mix") {
+            let args = split_args(inner, 3)?;
+            if args.len() != 3 {
+                return None;
+            }
+            let first = parse_color_expression(args[0], definitions, stack, depth + 1)?;
+            let second = parse_color_expression(args[1], definitions, stack, depth + 1)?;
+            let weight = parse_unit_interval(args[2])?;
+            return Some(Rgba {
+                red: mix_channel(first.red, second.red, weight),
+                green: mix_channel(first.green, second.green, weight),
+                blue: mix_channel(first.blue, second.blue, weight),
+                alpha: mix_channel(first.alpha, second.alpha, weight),
+            });
+        }
+        return None;
+    }
+    named_color(value)
 }
 
-fn parse_rgb_function(value: &str) -> Option<String> {
+fn resolve_rgba(
+    name: &str,
+    definitions: &BTreeMap<&str, &str>,
+    stack: &mut Vec<String>,
+    depth: usize,
+) -> Option<Rgba> {
+    if depth >= MAX_COLOR_REF_DEPTH || stack.iter().any(|item| item == name) {
+        return None;
+    }
+    let raw = definitions.get(name)?.trim();
+    stack.push(name.to_owned());
+    let resolved = parse_color_expression(raw, definitions, stack, depth);
+    stack.pop();
+    resolved
+}
+
+fn split_function(value: &str) -> Option<(&str, &str)> {
     let open = value.find('(')?;
     let name = value[..open].trim();
+    if name.is_empty() {
+        return None;
+    }
     let inner = value[open + 1..].strip_suffix(')')?.trim();
-    let is_rgba = if name.eq_ignore_ascii_case("rgb") {
-        false
-    } else if name.eq_ignore_ascii_case("rgba") {
-        true
-    } else {
-        return None;
-    };
-    let args: Vec<&str> = inner.split(',').map(str::trim).collect();
-    if (is_rgba && args.len() != 4) || (!is_rgba && args.len() != 3) {
-        return None;
-    }
-    let red = parse_channel(args[0])?;
-    let green = parse_channel(args[1])?;
-    let blue = parse_channel(args[2])?;
-    if !is_rgba {
-        return Some(format!("#{red:02x}{green:02x}{blue:02x}"));
-    }
-    let alpha = parse_alpha(args[3])?;
-    Some(format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}"))
+    Some((name, inner))
 }
 
-fn parse_percent(text: &str) -> Option<f32> {
-    let value = text.strip_suffix('%')?.trim().parse::<f32>().ok()?;
-    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+fn split_args(inner: &str, limit: usize) -> Option<Vec<&str>> {
+    let mut args = Vec::with_capacity(limit);
+    let mut start = 0;
+    let mut depth = 0_usize;
+    for (index, ch) in inner.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                if args.len() >= limit {
+                    return None;
+                }
+                args.push(inner[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 || args.len() >= limit {
         return None;
     }
-    Some(value)
+    args.push(inner[start..].trim());
+    Some(args)
+}
+
+fn parse_rgb_call(is_rgba: bool, inner: &str) -> Option<Rgba> {
+    let inner = inner.trim();
+    if inner.contains(',') {
+        if inner.contains('/') {
+            return None;
+        }
+        let args = split_args(inner, 4)?;
+        let expected = if is_rgba { 4 } else { 3 };
+        if args.len() != expected {
+            return None;
+        }
+        return Some(Rgba {
+            red: parse_channel(args[0])?,
+            green: parse_channel(args[1])?,
+            blue: parse_channel(args[2])?,
+            alpha: if is_rgba {
+                parse_alpha_u8(args[3])?
+            } else {
+                u8::MAX
+            },
+        });
+    }
+    let (channels, alpha_text) = match inner.split_once('/') {
+        Some((channels, alpha)) => {
+            if alpha.contains('/') {
+                return None;
+            }
+            (channels.trim(), Some(alpha.trim()))
+        }
+        None => (inner, None),
+    };
+    let mut tokens = channels.split_whitespace();
+    let red = parse_channel(tokens.next()?)?;
+    let green = parse_channel(tokens.next()?)?;
+    let blue = parse_channel(tokens.next()?)?;
+    if tokens.next().is_some() {
+        return None;
+    }
+    let alpha = match alpha_text {
+        Some(text) => parse_alpha_u8(text)?,
+        None if is_rgba => return None,
+        None => u8::MAX,
+    };
+    Some(Rgba {
+        red,
+        green,
+        blue,
+        alpha,
+    })
 }
 
 fn parse_channel(text: &str) -> Option<u8> {
-    if let Some(percent) = parse_percent(text) {
-        return Some((percent * 2.55).round() as u8);
+    let text = text.trim();
+    if let Some(percent) = text.strip_suffix('%') {
+        let value = percent.trim().parse::<f32>().ok()?;
+        if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+            return None;
+        }
+        return Some((value / 100.0 * 255.0).round() as u8);
     }
     let value = text.parse::<f32>().ok()?;
     if !value.is_finite() || !(0.0..=255.0).contains(&value) {
@@ -457,15 +773,41 @@ fn parse_channel(text: &str) -> Option<u8> {
     Some(value.round() as u8)
 }
 
-fn parse_alpha(text: &str) -> Option<u8> {
-    let value = if let Some(percent) = parse_percent(text) {
-        percent / 100.0
-    } else {
-        let value = text.parse::<f32>().ok()?;
-        if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+fn parse_alpha_u8(text: &str) -> Option<u8> {
+    let value = parse_unit_interval(text)?;
+    Some((value * 255.0).round() as u8)
+}
+
+fn parse_unit_interval(text: &str) -> Option<f32> {
+    let text = text.trim();
+    if let Some(percent) = text.strip_suffix('%') {
+        let value = percent.trim().parse::<f32>().ok()?;
+        if !value.is_finite() || !(0.0..=100.0).contains(&value) {
             return None;
         }
-        value
-    };
-    Some((value * 255.0).round() as u8)
+        return Some(value / 100.0);
+    }
+    let value = text.parse::<f32>().ok()?;
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+        return None;
+    }
+    Some(value)
+}
+
+fn parse_shade_factor(text: &str) -> Option<f32> {
+    let value = text.trim().parse::<f32>().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    Some(value)
+}
+
+fn scale_channel(channel: u8, factor: f32) -> u8 {
+    (f32::from(channel) * factor).round().clamp(0.0, 255.0) as u8
+}
+
+fn mix_channel(first: u8, second: u8, weight: f32) -> u8 {
+    (f32::from(first) * (1.0 - weight) + f32::from(second) * weight)
+        .round()
+        .clamp(0.0, 255.0) as u8
 }

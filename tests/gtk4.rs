@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 skea999
 //! GTK4 settings/CSS parsing, safe reads, and iced theme conversion.
 
 use std::fs;
@@ -451,10 +453,8 @@ fn relative_and_parent_paths_are_rejected() {
 
 #[cfg(unix)]
 #[test]
-fn symlinks_directories_and_fifos_are_rejected_without_hanging() {
+fn symlinks_and_directories_are_rejected() {
     use std::os::unix::fs::symlink;
-
-    use rustix::fs::{CWD, FileType, Mode, makedev, mknodat};
 
     let outside = case("safe-outside");
     let outside_dir = outside.join("gtk-4.0");
@@ -469,13 +469,14 @@ fn symlinks_directories_and_fifos_are_rejected_without_hanging() {
     symlink(&outside_dir, home.join("gtk-4.0")).expect("symlink gtk-4.0 dir");
     assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
 
-    // Symlinked final file is rejected.
-    let home = case("safe-symlink-file");
-    let gtk4 = home.join("gtk-4.0");
-    fs::create_dir_all(&gtk4).expect("create gtk4 dir");
-    symlink(outside_dir.join("settings.ini"), gtk4.join("settings.ini"))
-        .expect("symlink settings.ini");
-    assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
+    // Symlinked final files are rejected.
+    for name in ["settings.ini", "gtk.css"] {
+        let home = case(&format!("safe-symlink-{name}"));
+        let gtk4 = home.join("gtk-4.0");
+        fs::create_dir_all(&gtk4).expect("create gtk4 dir");
+        symlink(outside_dir.join("settings.ini"), gtk4.join(name)).expect("symlink config file");
+        assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
+    }
 
     // Symlinked config_home component is rejected.
     let home = case("safe-symlink-home");
@@ -488,29 +489,393 @@ fn symlinks_directories_and_fifos_are_rejected_without_hanging() {
         Gtk4Appearance::default()
     );
 
-    // Directory where settings.ini is expected is rejected.
-    let home = case("safe-dir-file");
-    let gtk4 = home.join("gtk-4.0");
-    fs::create_dir_all(gtk4.join("settings.ini")).expect("create settings.ini directory");
-    assert!(!read_gtk4_appearance(&home).present);
+    // Directory where either config file is expected is rejected.
+    for name in ["settings.ini", "gtk.css"] {
+        let home = case(&format!("safe-dir-{name}"));
+        let gtk4 = home.join("gtk-4.0");
+        fs::create_dir_all(gtk4.join(name)).expect("create config directory");
+        assert!(!read_gtk4_appearance(&home).present);
+    }
 
-    // FIFO where settings.ini is expected is rejected without blocking.
-    let home = case("safe-fifo");
-    let gtk4 = home.join("gtk-4.0");
-    fs::create_dir_all(&gtk4).expect("create gtk4 dir");
-    mknodat(
-        CWD,
-        gtk4.join("settings.ini"),
-        FileType::Fifo,
-        Mode::RUSR | Mode::WUSR,
-        makedev(0, 0),
-    )
-    .expect("create fifo");
+    // Regular file named gtk-4.0 is rejected.
+    let home = case("safe-gtk4-file");
+    write(&home.join("gtk-4.0"), "not a directory");
     assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fifo_config_files_are_rejected_without_hanging() {
+    use rustix::fs::{CWD, FileType, Mode, makedev, mknodat};
+
+    for name in ["settings.ini", "gtk.css"] {
+        let home = case(&format!("safe-fifo-{name}"));
+        let gtk4 = home.join("gtk-4.0");
+        fs::create_dir_all(&gtk4).expect("create gtk4 dir");
+        mknodat(
+            CWD,
+            gtk4.join(name),
+            FileType::Fifo,
+            Mode::RUSR | Mode::WUSR,
+            makedev(0, 0),
+        )
+        .expect("create fifo");
+        assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
+    }
+}
+
+#[test]
+fn css_declarations_respect_strings_comments_blocks_and_root_scope() {
+    let home = case("css-strings");
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-application-prefer-dark-theme=false\n",
+        ":root { --label: \"color-scheme: dark;\"; }\n",
+    );
+    assert!(!read_gtk4_appearance(&home).dark);
+
+    let home = case("css-slash-comment");
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-application-prefer-dark-theme=true\n",
+        "// color-scheme: light;\n",
+    );
+    assert!(read_gtk4_appearance(&home).dark);
+
+    let home = case("css-string-palette");
+    let css = r#"
+.x {
+  --a: "@define-color headerbar_bg_color #010203;";
+  --b: "@define-color headerbar_fg_color #040506;";
+  --c: "@define-color accent_bg_color #070809;";
+  --d: "@define-color success_color #0a0b0c;";
+  --e: "@define-color warning_color #0d0e0f;";
+  --f: "@define-color error_color #101112;";
+}
+"#;
+    write_gtk4(&home, "", css);
+    assert!(read_gtk4_appearance(&home).colors.is_none());
+
+    let home = case("css-comment-in-string");
+    let css = format!(
+        ".x {{ content: \"/*\"; }}\n{}\ncolor-scheme: dark;\n",
+        full_palette("#aabbcc")
+    );
+    write_gtk4(&home, "", &css);
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.dark);
+    assert!(appearance.colors.is_some());
+
+    let home = case("css-conditional-blocks");
+    let css = format!(
+        "@media (prefers-color-scheme: dark) {{ :root {{ color-scheme: dark; }} }}\n@supports (color-scheme: dark) {{ color-scheme: dark; }}\n{}\n",
+        full_palette("#aabbcc")
+    );
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-application-prefer-dark-theme=false\n",
+        &css,
+    );
+    let appearance = read_gtk4_appearance(&home);
+    assert!(!appearance.dark);
+    assert!(appearance.colors.is_some());
+}
+
+#[test]
+fn css_color_scheme_parsing_is_case_insensitive_and_last_wins() {
+    let home = case("css-scheme-case");
+    write_gtk4(&home, "", "COLOR-SCHEME: dark;\n");
+    assert!(read_gtk4_appearance(&home).dark);
+
+    write_gtk4(&home, "", "color-scheme: light; color-scheme: dark;\n");
+    assert!(read_gtk4_appearance(&home).dark);
+
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-application-prefer-dark-theme=true\n",
+        "color-scheme : light !important;\n",
+    );
+    assert!(!read_gtk4_appearance(&home).dark);
+
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-application-prefer-dark-theme=true\n",
+        ":root { --color-scheme: light; my-color-scheme: light; }\n",
+    );
+    assert!(read_gtk4_appearance(&home).dark);
+}
+
+#[test]
+fn css_supports_named_colors_alpha_shade_mix_and_space_rgb() {
+    let home = case("css-color-functions");
+    let css = r#"
+@define-color base #336699;
+@define-color headerbar_bg_color alpha(@base, 50%);
+@define-color headerbar_fg_color white;
+@define-color accent_bg_color shade(#ff8000, 0.5);
+@define-color success_color mix(#000000, #ffffff, 25%);
+@define-color warning_color rgb(255 0 0 / 50%);
+@define-color error_color rebeccapurple;
+"#;
+    write_gtk4(&home, "", css);
+    let colors = read_gtk4_appearance(&home)
+        .colors
+        .expect("complete palette");
+    assert_eq!(colors.background, "#33669980");
+    assert_eq!(colors.foreground, "#ffffff");
+    assert_eq!(colors.primary, "#804000");
+    assert_eq!(colors.success, "#404040");
+    assert_eq!(colors.warning, "#ff000080");
+    assert_eq!(colors.error, "#663399");
+
+    let home = case("css-hex-rgba-transparent");
+    let css = r#"
+@define-color headerbar_bg_color #f00a;
+@define-color headerbar_fg_color transparent;
+@define-color accent_bg_color rgb(0, 100, 0);
+@define-color success_color #00ff00;
+@define-color warning_color #0f0a;
+@define-color error_color #123456;
+"#;
+    write_gtk4(&home, "", css);
+    let colors = read_gtk4_appearance(&home)
+        .colors
+        .expect("complete palette");
+    assert_eq!(colors.background, "#ff0000aa");
+    assert_eq!(colors.foreground, "#00000000");
+    assert_eq!(colors.warning, "#00ff00aa");
+}
+
+#[test]
+fn css_invalid_preferred_names_fall_back_to_next_name() {
+    let home = case("css-fallback-invalid");
+    let css = r#"
+@define-color headerbar_bg_color @missing;
+@define-color window_bg_color #112233;
+@define-color headerbar_fg_color #12345;
+@define-color window_fg_color #ffffff;
+@define-color accent_bg_color nope;
+@define-color theme_selected_bg_color #070809;
+@define-color success_color #0a0b0c;
+@define-color warning_color #0d0e0f;
+@define-color error_bg_color #101112;
+@define-color error_color #131415;
+"#;
+    write_gtk4(&home, "", css);
+    let colors = read_gtk4_appearance(&home)
+        .colors
+        .expect("complete palette");
+    assert_eq!(colors.background, "#112233");
+    assert_eq!(colors.foreground, "#ffffff");
+    assert_eq!(colors.primary, "#070809");
+    assert_eq!(colors.error, "#101112");
+}
+
+#[test]
+fn css_reference_depth_boundary_is_enforced() {
+    fn chain(edges: usize) -> String {
+        let mut css = String::from("@define-color headerbar_bg_color @c0;\n");
+        for index in 0..edges - 1 {
+            css.push_str(&format!("@define-color c{index} @c{};\n", index + 1));
+        }
+        css.push_str(&format!(
+            "@define-color c{} #aabbcc;\n{}\n",
+            edges - 1,
+            full_palette_tail()
+        ));
+        css
+    }
+
+    let home = case("css-chain-31");
+    write_gtk4(&home, "", &chain(31));
+    assert!(read_gtk4_appearance(&home).colors.is_some());
+
+    let home = case("css-chain-32");
+    write_gtk4(&home, "", &chain(32));
+    assert!(read_gtk4_appearance(&home).colors.is_none());
+}
+
+#[test]
+fn css_adversarial_repeated_color_scheme_is_bounded() {
+    let home = case("css-scheme-repeated");
+    let css = format!("color-scheme:{}", "color-scheme:".repeat(30_000));
+    write_gtk4(&home, "", &css);
+    assert!(!read_gtk4_appearance(&home).dark);
+}
+
+#[test]
+fn settings_ini_lexical_variants_and_malformed_section() {
+    let home = case("settings-lexical");
+    let contents = "\u{feff}[ Settings ]\r\n; semicolon comment\r\n# hash comment\r\ngtk-theme-name = 'First'\r\ngtk-font-name = \"Font 11\"\r\ngtk-application-prefer-dark-theme = yes\r\ngtk-decoration-layout = \"close:minimize\"\r\ngtk-theme-name = 'Last'\r\n[settings]\r\ngtk-theme-name = Wrong\r\n";
+    write_gtk4(&home, contents, "");
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(appearance.dark);
+    assert_eq!(appearance.theme_name.as_deref(), Some("Last"));
+    assert_eq!(appearance.font_name.as_deref(), Some("Font 11"));
+    assert_eq!(
+        appearance.buttons,
+        WindowButtonLayout {
+            left: vec![WindowButton::Close],
+            right: vec![WindowButton::Minimize],
+        }
+    );
+
+    let home = case("settings-malformed-section");
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-theme-name=Before\n[malformed\ngtk-theme-name=AfterMalformed\n",
+        "",
+    );
+    assert_eq!(
+        read_gtk4_appearance(&home).theme_name.as_deref(),
+        Some("Before")
+    );
+}
+
+#[test]
+fn exact_size_limit_is_enforced_for_both_files() {
+    const MAX: usize = 1024 * 1024;
+    let base = "[Settings]\ngtk-theme-name=ok\n";
+    let mut settings = base.to_owned();
+    settings.push_str(&"#".repeat(MAX - base.len()));
+    assert_eq!(settings.len(), MAX);
+
+    let home = case("exact-max-settings");
+    let dir = home.join("gtk-4.0");
+    write(&dir.join("settings.ini"), &settings);
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert_eq!(appearance.theme_name.as_deref(), Some("ok"));
+
+    settings.push('#');
+    let home = case("over-max-settings");
+    let dir = home.join("gtk-4.0");
+    write(&dir.join("settings.ini"), &settings);
+    assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
+
+    let base = "color-scheme: dark;\n";
+    let mut css = base.to_owned();
+    css.push_str(&" ".repeat(MAX - base.len()));
+    assert_eq!(css.len(), MAX);
+    let home = case("exact-max-css");
+    let dir = home.join("gtk-4.0");
+    write(&dir.join("gtk.css"), &css);
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(appearance.dark);
+
+    css.push(' ');
+    let home = case("over-max-css");
+    let dir = home.join("gtk-4.0");
+    write(&dir.join("gtk.css"), &css);
+    assert_eq!(read_gtk4_appearance(&home), Gtk4Appearance::default());
+}
+
+#[test]
+fn invalid_or_oversized_one_file_keeps_other_file_results() {
+    let home = case("mixed-invalid-utf8");
+    let dir = home.join("gtk-4.0");
+    fs::create_dir_all(&dir).expect("create gtk4 dir");
+    fs::write(dir.join("settings.ini"), [0xff, 0xfe]).expect("write invalid settings");
+    write(
+        &dir.join("gtk.css"),
+        &format!("color-scheme: dark;\n{}", full_palette("#aabbcc")),
+    );
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(appearance.dark);
+    assert!(appearance.colors.is_some());
+    assert!(default_buttons(&appearance.buttons));
+    assert!(appearance.theme_name.is_none());
+    assert!(appearance.font_name.is_none());
+
+    let home = case("mixed-oversized-css");
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-decoration-layout=:close\ngtk-application-prefer-dark-theme=true\n",
+        "",
+    );
+    let mut css = String::from("color-scheme: light;\n");
+    css.extend(std::iter::repeat_n(' ', 1024 * 1024));
+    write(&home.join("gtk-4.0/gtk.css"), &css);
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(appearance.dark);
+    assert!(appearance.colors.is_none());
+    assert_eq!(appearance.buttons.right, vec![WindowButton::Close]);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_one_file_keeps_other_file_results_and_non_utf8_paths_work() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::symlink;
+
+    let home = case("mixed-symlink");
+    let dir = home.join("gtk-4.0");
+    let outside = case("mixed-symlink-outside");
+    write(
+        &outside.join("settings.ini"),
+        "[Settings]\ngtk-theme-name=Outside\n",
+    );
+    fs::create_dir_all(&dir).expect("create gtk4 dir");
+    symlink(outside.join("settings.ini"), dir.join("settings.ini")).expect("symlink settings");
+    write(&dir.join("gtk.css"), "color-scheme: dark;\n");
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(appearance.dark);
+    assert!(appearance.theme_name.is_none());
+
+    let home = case("mixed-symlink-css");
+    write_gtk4(&home, "[Settings]\ngtk-theme-name=Inside\n", "");
+    let gtk4 = home.join("gtk-4.0");
+    fs::remove_file(gtk4.join("gtk.css")).expect("remove css");
+    symlink(outside.join("settings.ini"), gtk4.join("gtk.css")).expect("symlink css");
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert_eq!(appearance.theme_name.as_deref(), Some("Inside"));
+    assert!(appearance.colors.is_none());
+
+    let root = case("non-utf8-root");
+    let weird = root.join(OsString::from_vec(b"cfg-\xff".to_vec()));
+    write_gtk4(&weird, "[Settings]\ngtk-theme-name=NonUtf8\n", "");
+    let appearance = read_gtk4_appearance(&weird);
+    assert!(appearance.present);
+    assert_eq!(appearance.theme_name.as_deref(), Some("NonUtf8"));
+}
+
+#[test]
+fn empty_files_count_as_present_and_empty_config_path_is_rejected() {
+    let home = case("empty-files");
+    write_gtk4(&home, "", "");
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(!appearance.dark);
+    assert!(appearance.colors.is_none());
+    assert!(default_buttons(&appearance.buttons));
+    assert_eq!(
+        read_gtk4_appearance(Path::new("")),
+        Gtk4Appearance::default()
+    );
+}
+
+fn full_palette(background: &str) -> String {
+    format!(
+        "@define-color headerbar_bg_color {background};\n{}",
+        full_palette_tail()
+    )
+}
+
+fn full_palette_tail() -> &'static str {
+    "@define-color headerbar_fg_color #ffffff;\n@define-color accent_bg_color #112233;\n@define-color success_color #00ff00;\n@define-color warning_color #ffff00;\n@define-color error_color #ff0000;\n"
 }
 
 #[cfg(feature = "widget")]
 mod widget_tests {
+    use std::cell::Cell;
+
     use iced::Element;
     use iced::window;
 
@@ -562,25 +927,64 @@ mod widget_tests {
     }
 
     #[test]
-    fn header_bar_accepts_partial_callbacks() {
+    fn header_bar_accepts_partial_callbacks_and_oversized_manual_layouts() {
         let id = window::Id::unique();
         let layout = WindowButtonLayout {
-            left: vec![WindowButton::Close],
-            right: Vec::new(),
+            left: vec![WindowButton::Close; 8],
+            right: vec![
+                WindowButton::Minimize,
+                WindowButton::Maximize,
+                WindowButton::Close,
+            ],
         };
         let view: Element<'static, DirectMessage> = HeaderBar::new("Title", id, layout)
             .on_close(DirectMessage::Close)
+            .on_minimize(DirectMessage::Minimize)
             .view();
         let _ = view;
+    }
+
+    #[test]
+    fn callback_factories_receive_exact_window_id() {
+        let id = window::Id::unique();
+        let calls = Cell::new(0_u8);
+        let expected = id;
+        let mark = |bit: u8| {
+            let calls = &calls;
+            move |received: window::Id| {
+                assert_eq!(received, expected);
+                calls.set(calls.get() | bit);
+                use_bit(bit)
+            }
+        };
+        fn use_bit(bit: u8) -> DirectMessage {
+            match bit {
+                1 => DirectMessage::Drag,
+                2 => DirectMessage::Minimize,
+                4 => DirectMessage::Maximize,
+                _ => DirectMessage::Close,
+            }
+        }
+        let view: Element<'static, DirectMessage> =
+            HeaderBar::new("Title", id, WindowButtonLayout::default())
+                .on_drag(mark(1))
+                .on_minimize(mark(2))
+                .on_maximize(mark(4))
+                .on_close(mark(8))
+                .view();
+        let _ = view;
+        assert_eq!(calls.get(), 0b1111);
     }
 }
 
 #[cfg(feature = "widget")]
 mod theme_tests {
+    use iced::Color;
     use iced::Theme;
+    use iced::widget::button;
 
     use super::*;
-    use iced_headerbar::iced_theme;
+    use iced_headerbar::{header_bar_style, header_button_style, iced_theme, parse_color};
 
     fn colors() -> Gtk4Colors {
         Gtk4Colors {
@@ -610,6 +1014,17 @@ mod theme_tests {
         assert_eq!(palette.success, iced::Color::from_rgb8(0x00, 0xff, 0x00));
         assert_eq!(palette.warning, iced::Color::from_rgb8(0xff, 0xff, 0x00));
         assert_eq!(palette.danger, iced::Color::from_rgb8(0x00, 0x00, 0xff));
+    }
+
+    #[test]
+    fn complete_colors_win_regardless_of_present_and_dark_flags() {
+        let appearance = Gtk4Appearance {
+            present: false,
+            dark: false,
+            colors: Some(colors()),
+            ..Gtk4Appearance::default()
+        };
+        assert_eq!(iced_theme(&appearance).to_string(), "gtk4");
     }
 
     #[test]
@@ -662,7 +1077,30 @@ mod theme_tests {
     }
 
     #[test]
-    fn custom_theme_accepts_short_hex_and_alpha() {
+    fn invalid_palette_field_at_each_slot_falls_back() {
+        for slot in 0..6 {
+            let mut bad = colors();
+            let field = match slot {
+                0 => &mut bad.background,
+                1 => &mut bad.foreground,
+                2 => &mut bad.primary,
+                3 => &mut bad.success,
+                4 => &mut bad.warning,
+                _ => &mut bad.error,
+            };
+            *field = "#12345".to_owned();
+            let appearance = Gtk4Appearance {
+                present: true,
+                dark: false,
+                colors: Some(bad),
+                ..Gtk4Appearance::default()
+            };
+            assert_eq!(iced_theme(&appearance), Theme::Light, "slot {slot}");
+        }
+    }
+
+    #[test]
+    fn custom_theme_accepts_short_hex_alpha_and_rgba_hex() {
         let appearance = Gtk4Appearance {
             present: true,
             dark: true,
@@ -679,5 +1117,77 @@ mod theme_tests {
             palette.text,
             iced::Color::from_rgba8(0x11, 0x22, 0x33, 0x44 as f32 / 255.0)
         );
+    }
+
+    #[test]
+    fn parse_color_formats_and_rejects_invalid_values() {
+        assert_eq!(
+            parse_color("#abc"),
+            Some(Color::from_rgb8(0xaa, 0xbb, 0xcc))
+        );
+        assert_eq!(
+            parse_color("#abcd"),
+            Some(Color::from_rgba8(0xaa, 0xbb, 0xcc, 0xdd as f32 / 255.0))
+        );
+        assert_eq!(
+            parse_color("#AABBCC"),
+            Some(Color::from_rgb8(0xaa, 0xbb, 0xcc))
+        );
+        assert_eq!(
+            parse_color("#11223344"),
+            Some(Color::from_rgba8(0x11, 0x22, 0x33, 0x44 as f32 / 255.0))
+        );
+        for invalid in [
+            "abc",
+            "#",
+            "#12",
+            "#12345",
+            "#1234567",
+            "#123456789",
+            "#ggg",
+            " #abc",
+            "#abc ",
+        ] {
+            assert_eq!(parse_color(invalid), None, "value {invalid:?}");
+        }
+    }
+
+    #[test]
+    fn header_styles_reflect_theme_status_and_radius() {
+        let theme = Theme::Dark;
+        let palette = theme.extended_palette();
+        let bar = header_bar_style(&theme, 12.0);
+        assert_eq!(bar.background, Some(palette.background.strong.color.into()));
+        assert_eq!(bar.text_color, Some(palette.background.strong.text));
+        assert_eq!(bar.border.radius, 12.0.into());
+
+        let close_hover = header_button_style(&theme, button::Status::Hovered, true, 6.0);
+        assert_eq!(
+            close_hover.background,
+            Some(palette.danger.base.color.into())
+        );
+        assert_eq!(close_hover.text_color, palette.danger.base.text);
+        assert_eq!(close_hover.border.radius, 6.0.into());
+
+        let close_pressed = header_button_style(&theme, button::Status::Pressed, true, 6.0);
+        assert_eq!(
+            close_pressed.background,
+            Some(palette.danger.base.color.into())
+        );
+
+        for status in [button::Status::Active, button::Status::Disabled] {
+            let close = header_button_style(&theme, status, true, 6.0);
+            assert_eq!(close.background, None);
+            assert_eq!(close.text_color, palette.background.strong.text);
+            let other = header_button_style(&theme, status, false, 6.0);
+            assert_eq!(other.background, None);
+        }
+
+        for status in [button::Status::Hovered, button::Status::Pressed] {
+            let other = header_button_style(&theme, status, false, 6.0);
+            assert_eq!(other.background, Some(palette.background.weak.color.into()));
+            assert_eq!(other.text_color, palette.background.weak.text);
+            assert_eq!(other.border.radius, 6.0.into());
+        }
     }
 }

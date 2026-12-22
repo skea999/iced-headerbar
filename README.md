@@ -11,40 +11,109 @@ The crate has two parts:
   `gtk-4.0/gtk.css` using safe, bounded, no-follow Rust readers. No GTK
   bindings, no C libraries, no `unsafe`.
 - **iced widget** (default `widget` feature): a generic `HeaderBar` builder
-  with title, draggable area, and minimize/maximize/close controls, plus an
-  `iced_theme` converter that maps the GTK4 palette into an iced `Theme`.
+  with centered title, draggable area, and minimize/maximize/close controls,
+  plus an `iced_theme` converter that maps the GTK4 palette into an iced
+  `Theme`.
+
+## Contents
+
+- [GTK4 source of truth](#gtk4-source-of-truth)
+- [Reader limits and fallbacks](#reader-limits-and-fallbacks)
+- [Features](#features)
+- [Usage](#usage)
+- [Prerequisites and platform](#prerequisites-and-platform)
+- [Validation](#validation)
+- [Dependency and advisory policy](#dependency-and-advisory-policy)
+- [License](#license)
 
 ## GTK4 source of truth
 
-`settings.ini` `[Settings]`:
+`settings.ini` `[Settings]` (UTF-8, optional BOM, `#`/`;` comments, quoted
+values, duplicate keys last-wins; malformed or differently named sections end
+`[Settings]`):
 
-- `gtk-decoration-layout` -> button order/visibility (`left:right`, tokens
-  `minimize`, `maximize`, `close`; default right-side
-  `minimize,maximize,close`)
-- `gtk-application-prefer-dark-theme` -> light/dark fallback
-- `gtk-theme-name`, `gtk-font-name` -> exposed on `Gtk4Appearance`
+- `gtk-decoration-layout` -> button order/visibility (`left:right`; tokens
+  `minimize`, `maximize`, `close`; unknown tokens ignored; duplicates keep the
+  first occurrence across both sides; at most three buttons; a missing colon
+  means all right; invalid separators fall back to the default right-side
+  `minimize,maximize,close`). Surrounding quotes/whitespace are trimmed.
+- `gtk-application-prefer-dark-theme` -> light/dark fallback (`true`/`1`/`yes`/
+  `on`, case-insensitive; invalid values mean false)
+- `gtk-theme-name`, `gtk-font-name` -> raw non-empty strings exposed on
+  `Gtk4Appearance`
 
-`gtk.css`:
+`gtk.css` (plain top-level declarations and declarations inside `:root { ... }`
+only; quoted strings, comments, selectors, `@media`, and `@supports` blocks do
+not contribute declarations):
 
-- `@define-color` palette variables (`headerbar_*`, `window_*`, `theme_*`,
-  `accent_bg_color`, `theme_selected_bg_color`, `success_color`,
-  `warning_color`, `destructive_bg_color`, `error_bg_color`)
-- complete palette -> custom iced `Theme`; otherwise present light config ->
-  `Theme::Light`, dark or missing config -> `Theme::Dark`
+- `@define-color` top-level palette variables. Priority per channel:
+  - background: `headerbar_bg_color` > `window_bg_color` > `theme_bg_color`
+  - foreground: `headerbar_fg_color` > `window_fg_color` > `theme_fg_color`
+  - primary: `accent_bg_color` > `theme_selected_bg_color`
+  - success: `success_color`
+  - warning: `warning_color`
+  - error: `destructive_bg_color` > `error_bg_color` > `error_color`
+  A preferred name that is missing or resolves to an invalid color falls
+  through to the next name in its group. All six normalized values are
+  required for `Gtk4Appearance::colors`; otherwise `colors` is `None`.
+- Supported color expressions: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, CSS
+  named colors, `transparent`, `rgb()`/`rgba()` with comma or space syntax
+  (including `/ alpha`), `alpha(color, ratio)`, `shade(color, factor)`
+  (multiplies RGB channels, clamped to 0..255), `mix(first, second, weight)`
+  (linear RGBA interpolation), and `@name` references. References and nested
+  functions are capped at depth 32 with cycle rejection. Results normalize to
+  lowercase `#rrggbb` or `#rrggbbaa` (alpha retained when non-opaque).
+  Unsupported CSS colors/functions resolve to invalid and trigger channel
+  fallback.
+- `color-scheme: dark|light` in top-level CSS or inside `:root { ... }`
+  overrides `gtk-application-prefer-dark-theme`; property matching is
+  ASCII-case-insensitive, declarations are last-wins, and `//` lines are
+  ignored as text. Malformed or unsupported values do not override.
+
+A complete `gtk.css` palette produces the custom `gtk4` iced theme. Otherwise a
+present GTK4 configuration with `dark == false` uses `Theme::Light`; missing or
+dark configuration uses `Theme::Dark`.
+
+## Reader limits and fallbacks
+
+`read_gtk4_appearance(config_home)` is pure Rust and uses no GTK/C bindings:
+
+- The caller resolves `${XDG_CONFIG_HOME:-$HOME/.config}` and passes it as
+  `config_home`; the function does not read environment variables.
+- `config_home` must be absolute and contain only normal components; relative
+  paths, `.`/`..`, symlinks (at any component), non-UTF-8 path components on
+  Unix are handled safely (non-UTF-8 components are traversed as bytes), and
+  non-regular files are rejected.
+- Each file is read no-follow, nonblocking, and non-ctty, must be a regular
+  file, and is capped at 1 MiB. Oversized files are rejected before reading
+  their contents. Invalid UTF-8 is treated as absent.
+- `present` is true when at least one valid file was read; an empty valid file
+  still sets `present = true`. Invalid paths, symlinks, FIFOs, directories,
+  oversized files, and read errors fall back per file to defaults or `None`.
+- Call the reader on startup/config refresh and cache the returned
+  `Gtk4Appearance` in application state; do not call it per frame.
+
+## Features
+
+| Feature | Default | Effect |
+|---------|---------|--------|
+| `widget` | yes | Enables `HeaderBar`, `iced_theme`, `parse_color`, `header_bar_style`, `header_button_style`, and optional `iced` 0.14 with minimal `wayland` + `thread-pool` features. The consuming application selects its renderer/runtime backend through its own `iced` dependency (feature unification is additive). |
+| none | no | `--no-default-features` builds only the pure GTK4 reader, layout parser, and color types with no `iced` dependency. |
 
 ## Usage
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.0" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.1" }
 ```
 
 ```rust
-use iced_headerbar::{HeaderBar, read_gtk4_appearance};
+use iced_headerbar::{HeaderBar, iced_theme, read_gtk4_appearance};
 
 let appearance = read_gtk4_appearance(&config_home);
-let header = HeaderBar::new(title, window_id, appearance.buttons)
-    .radius(8.0)
+let theme = iced_theme(&appearance);
+let header = HeaderBar::new(title, window_id, appearance.buttons.clone())
+    .radius(8.0) // default radius is 8.0 logical pixels
     .on_drag(DragWindow(window_id))
     .on_minimize(MinimizeWindow(window_id))
     .on_maximize(MaximizeWindow(window_id))
@@ -52,24 +121,57 @@ let header = HeaderBar::new(title, window_id, appearance.buttons)
     .view();
 ```
 
+Callbacks accept either a direct `Message` value or a
+`FnOnce(window::Id) -> Message` factory; factories receive the header bar's
+window id. Controls without a matching callback are omitted. The title is
+centered between equal-width left/right control slots and the title press area
+does not bind double-click maximize (iced dispatches press immediately, so
+drag and maximize would both fire).
+
 For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.0", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.1", default-features = false }
 ```
 
+## Prerequisites and platform
+
+- Rust 1.89 or newer, edition 2024 (pinned in `rust-toolchain.toml`).
+- Unix/Linux target; the reader uses `rustix` file APIs and the widget defaults
+  to Wayland through iced's minimal feature set. CI uses Debian bookworm
+  (`rust:1.89-bookworm` pinned by digest) and installs the native Wayland/X11/
+  Vulkan/font development packages needed to compile iced's dependencies.
+- For local validation in a container, keep the checkout read-only and mount
+  only a writable artifacts directory; mounting the project read-only with a
+  writable `artifacts/` directory matches CI.
+
 ## Validation
+
+Run in a Linux container with native dependencies installed:
 
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --all-targets
+cargo test --locked --doc
 cargo test --locked --no-default-features --all-targets
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo clippy --locked --no-default-features --all-targets -- -D warnings
-cargo doc --locked --no-deps --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+cargo deny check advisories bans licenses sources
 ```
+
+## Dependency and advisory policy
+
+`deny.toml` enforces the license allowlist, wildcard bans, crates.io-only
+sources, and advisory review. The current pinned iced dependency graph carries
+one reviewed unmaintained-advisory exception (`RUSTSEC-2026-0192`,
+`ttf-parser`; no patched upstream release yet; review by 2027-06-15). CI runs
+the deny check alongside format, tests, clippy, and docs. Dependency updates
+must keep `Cargo.lock` committed and pass the deny gate.
 
 ## License
 
-GPL-3.0-or-later. See `LICENSE`.
+GPL-3.0-or-later. See `LICENSE` and `COPYRIGHT`.
+
+Copyright (C) 2026 skea999.

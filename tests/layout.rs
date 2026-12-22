@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 skea999
 //! GTK decoration layout parsing.
 
 use iced_headerbar::{WindowButton, WindowButtonLayout};
@@ -79,4 +81,28 @@ fn parse_rejects_layouts_without_recognized_buttons() {
 fn parse_trims_quotes_and_whitespace() {
     let layout = WindowButtonLayout::parse(" \" :minimize,close \" ").expect("quoted layout");
     assert_layout(&layout, &[], &[WindowButton::Minimize, WindowButton::Close]);
+
+    let layout = WindowButtonLayout::parse("close: ").expect("left-only layout");
+    assert_layout(&layout, &[WindowButton::Close], &[]);
+    assert!(layout.contains(WindowButton::Close));
+    assert!(!layout.contains(WindowButton::Minimize));
+    assert!(!layout.contains(WindowButton::Maximize));
+
+    let layout = WindowButtonLayout::parse(" minimize , maximize , close ").expect("spaced layout");
+    assert_layout(
+        &layout,
+        &[],
+        &[
+            WindowButton::Minimize,
+            WindowButton::Maximize,
+            WindowButton::Close,
+        ],
+    );
+}
+
+#[test]
+fn parse_ignores_whitespace_only_and_malformed_quotes() {
+    assert!(WindowButtonLayout::parse(" \"close\" \"minimize\" ").is_none());
+    assert!(WindowButtonLayout::parse("close, ,minimize").is_some());
+    assert!(WindowButtonLayout::parse("\"close\"").is_some());
 }

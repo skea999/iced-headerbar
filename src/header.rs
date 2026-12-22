@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 skea999
 //! Reusable client-side window header bar widget for iced.
 
 use iced::widget::{button, container, mouse_area, row, text};
@@ -44,6 +46,12 @@ where
 }
 
 /// Builder for a client-side iced header bar.
+///
+/// The bar is [`HEADER_HEIGHT`] logical pixels tall and centers its title
+/// between equal-width left and right control slots. Controls without a
+/// matching callback are omitted. The title press area does not bind
+/// double-click maximize because iced dispatches press immediately; use
+/// `on_drag` only for dragging.
 pub struct HeaderBar<Message> {
     title: String,
     id: window::Id,
@@ -57,12 +65,15 @@ pub struct HeaderBar<Message> {
 
 impl<Message> HeaderBar<Message> {
     /// Create a header bar for `id` using `title` and button `layout`.
+    ///
+    /// Manually constructed layouts are normalized to remove duplicates and
+    /// cap at three controls across both sides.
     #[must_use]
     pub fn new(title: impl Into<String>, id: window::Id, layout: WindowButtonLayout) -> Self {
         Self {
             title: title.into(),
             id,
-            layout,
+            layout: layout.normalized(),
             radius: DEFAULT_RADIUS,
             on_drag: None,
             on_minimize: None,
@@ -71,7 +82,9 @@ impl<Message> HeaderBar<Message> {
         }
     }
 
-    /// Set container and button corner radius.
+    /// Set container and button corner radius in logical pixels.
+    ///
+    /// The default radius is `8.0` logical pixels.
     #[must_use]
     pub fn radius(mut self, radius: f32) -> Self {
         self.radius = radius;
@@ -79,6 +92,9 @@ impl<Message> HeaderBar<Message> {
     }
 
     /// Emit `message` on press in the title drag area.
+    ///
+    /// `message` may be a direct `Message` value or an
+    /// `FnOnce(window::Id) -> Message` factory receiving this bar's window id.
     #[must_use]
     pub fn on_drag<T, Marker>(mut self, message: T) -> Self
     where
@@ -89,6 +105,9 @@ impl<Message> HeaderBar<Message> {
     }
 
     /// Emit `message` when the minimize control is pressed.
+    ///
+    /// Accepts a direct `Message` or an `FnOnce(window::Id) -> Message`
+    /// factory.
     #[must_use]
     pub fn on_minimize<T, Marker>(mut self, message: T) -> Self
     where
@@ -99,6 +118,9 @@ impl<Message> HeaderBar<Message> {
     }
 
     /// Emit `message` when the maximize control is pressed.
+    ///
+    /// Accepts a direct `Message` or an `FnOnce(window::Id) -> Message`
+    /// factory.
     #[must_use]
     pub fn on_maximize<T, Marker>(mut self, message: T) -> Self
     where
@@ -109,6 +131,9 @@ impl<Message> HeaderBar<Message> {
     }
 
     /// Emit `message` when the close control is pressed.
+    ///
+    /// Accepts a direct `Message` or an `FnOnce(window::Id) -> Message`
+    /// factory.
     #[must_use]
     pub fn on_close<T, Marker>(mut self, message: T) -> Self
     where
@@ -121,7 +146,8 @@ impl<Message> HeaderBar<Message> {
     /// Render the header bar as an iced element.
     ///
     /// Controls without a matching callback are omitted; without `on_drag`
-    /// the title area is not interactive.
+    /// the title area is not interactive. Title text is centered regardless
+    /// of how many controls are on each side.
     #[must_use]
     pub fn view(self) -> Element<'static, Message>
     where
@@ -138,16 +164,39 @@ impl<Message> HeaderBar<Message> {
             mut on_close,
         } = self;
         let WindowButtonLayout { left, right } = layout;
-        let mut bar = row![]
-            .height(Length::Fixed(HEADER_HEIGHT))
-            .align_y(Alignment::Center);
+        let mut left_group = row![];
+        let mut left_count = 0_usize;
         for control in left {
             let message =
                 take_control_message(control, &mut on_minimize, &mut on_maximize, &mut on_close);
             if let Some(element) = button_for(control, message, radius) {
-                bar = bar.push(element);
+                left_group = left_group.push(element);
+                left_count += 1;
             }
         }
+        let mut right_group = row![];
+        let mut right_count = 0_usize;
+        for control in right {
+            let message =
+                take_control_message(control, &mut on_minimize, &mut on_maximize, &mut on_close);
+            if let Some(element) = button_for(control, message, radius) {
+                right_group = right_group.push(element);
+                right_count += 1;
+            }
+        }
+        // Reserve equal-width side slots so the title stays centered even
+        // when only one side has controls (the default layout has three right).
+        let slot_width = left_count.max(right_count) as f32 * 32.0;
+        let left_slot = container(left_group)
+            .width(Length::Fixed(slot_width))
+            .height(Length::Fill)
+            .align_x(Alignment::Start)
+            .align_y(Alignment::Center);
+        let right_slot = container(right_group)
+            .width(Length::Fixed(slot_width))
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center);
         // Press starts a window drag. Do not also bind double-click here: iced
         // dispatches press immediately, so drag and maximize would both fire on
         // the same gesture.
@@ -160,14 +209,9 @@ impl<Message> HeaderBar<Message> {
             Some(message) => mouse_area(title_area).on_press(message).into(),
             None => title_area.into(),
         };
-        bar = bar.push(center);
-        for control in right {
-            let message =
-                take_control_message(control, &mut on_minimize, &mut on_maximize, &mut on_close);
-            if let Some(element) = button_for(control, message, radius) {
-                bar = bar.push(element);
-            }
-        }
+        let bar = row![left_slot, center, right_slot]
+            .height(Length::Fixed(HEADER_HEIGHT))
+            .align_y(Alignment::Center);
         container(bar)
             .width(Fill)
             .height(Length::Fixed(HEADER_HEIGHT))

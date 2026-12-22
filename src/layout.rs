@@ -1,17 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 skea999
 //! Window button layout tokens shared with GTK decoration configuration.
 
 /// One standard titlebar/window button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowButton {
+    /// Minimize the window.
     Minimize,
+    /// Toggle maximize/restore.
     Maximize,
+    /// Close the window.
     Close,
 }
 
 /// Parsed `gtk-decoration-layout` (standard GNOME/GTK/XDG layout syntax).
+///
+/// Parsed layouts contain at most three unique buttons across both sides.
+/// Manually constructed layouts may have larger vectors; [`crate::HeaderBar`]
+/// normalizes them to the same bounded invariant when rendering. Fields are
+/// public for compatibility; prefer [`WindowButtonLayout::parse`] for config
+/// input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowButtonLayout {
+    /// Buttons shown on the left of the title, in visual order.
     pub left: Vec<WindowButton>,
+    /// Buttons shown on the right of the title, in visual order.
     pub right: Vec<WindowButton>,
 }
 
@@ -31,10 +44,12 @@ impl Default for WindowButtonLayout {
 impl WindowButtonLayout {
     /// Parse a standard `left:right` decoration layout string.
     ///
-    /// Unknown tokens (for example `menu` or `icon`) are ignored. Each
-    /// recognized button appears at most once across both sides, keeping its
-    /// first occurrence, so the result holds at most three buttons. Returns
-    /// `None` when no recognized button remains or the separator is invalid.
+    /// A missing colon places every button on the right. Surrounding
+    /// whitespace and quotes are trimmed. Unknown tokens (for example `menu`
+    /// or `icon`) are ignored. Each recognized button appears at most once
+    /// across both sides, keeping its first occurrence, so the result holds at
+    /// most three buttons. Returns `None` when no recognized button remains or
+    /// the separator is invalid (multiple colons).
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let trimmed = value.trim().trim_matches('"');
@@ -70,6 +85,21 @@ impl WindowButtonLayout {
     pub fn contains(&self, button: WindowButton) -> bool {
         self.left.contains(&button) || self.right.contains(&button)
     }
+
+    /// Return a layout with duplicates removed and at most three buttons.
+    #[cfg(feature = "widget")]
+    pub(crate) fn normalized(&self) -> Self {
+        let mut seen = [false; 3];
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for button in &self.left {
+            push_unique(*button, &mut seen, &mut left);
+        }
+        for button in &self.right {
+            push_unique(*button, &mut seen, &mut right);
+        }
+        Self { left, right }
+    }
 }
 
 fn parse_layout_buttons(text: &str, seen: &mut [bool; 3]) -> Vec<WindowButton> {
@@ -78,16 +108,25 @@ fn parse_layout_buttons(text: &str, seen: &mut [bool; 3]) -> Vec<WindowButton> {
         if seen.iter().all(|seen| *seen) {
             break;
         }
-        let (button, index) = match token.trim() {
-            "minimize" => (WindowButton::Minimize, 0),
-            "maximize" => (WindowButton::Maximize, 1),
-            "close" => (WindowButton::Close, 2),
+        let button = match token.trim() {
+            "minimize" => WindowButton::Minimize,
+            "maximize" => WindowButton::Maximize,
+            "close" => WindowButton::Close,
             _ => continue,
         };
-        if !seen[index] {
-            seen[index] = true;
-            buttons.push(button);
-        }
+        push_unique(button, seen, &mut buttons);
     }
     buttons
+}
+
+fn push_unique(button: WindowButton, seen: &mut [bool; 3], buttons: &mut Vec<WindowButton>) {
+    let index = match button {
+        WindowButton::Minimize => 0,
+        WindowButton::Maximize => 1,
+        WindowButton::Close => 2,
+    };
+    if !seen[index] && seen.iter().filter(|seen| **seen).count() < 3 {
+        seen[index] = true;
+        buttons.push(button);
+    }
 }
