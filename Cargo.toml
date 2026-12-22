@@ -1,0 +1,36 @@
+[package]
+name = "iced-headerbar"
+version = "0.1.0"
+description = "Reusable client-side iced header bar and pure GTK4 appearance reader"
+keywords = [ "wayland", "gtk4", "headerbar", "iced" ]
+categories = [ "gui" ]
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-or-later"
+authors = [ "skea999" ]
+repository = "https://github.com/skea999/iced-headerbar"
+
+[lib]
+name = "iced_headerbar"
+path = "src/lib.rs"
+
+[features]
+default = [ "widget" ]
+widget = [ "dep:iced" ]
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = [
+  "wgpu",
+  "tiny-skia",
+  "wayland",
+  "tokio",
+], optional = true }
+rustix = { version = "1", features = [ "fs" ] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace]

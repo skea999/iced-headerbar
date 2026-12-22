@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: rust:1.89-bookworm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install native build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libvulkan-dev
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Test default features
+        run: cargo test --locked --all-targets
+
+      - name: Test pure reader without iced
+        run: cargo test --locked --no-default-features --all-targets
+
+      - name: Clippy default features
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Clippy pure reader
+        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+
+      - name: Docs
+        run: cargo doc --locked --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
