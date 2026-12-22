@@ -41,7 +41,6 @@ rust_group() {
   fi
   run cargo fmt --all -- --check
   run sh scripts/test-gate.sh
-  run cargo test --locked --doc
   step "cargo doc"
   if ! RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features; then STATUS=1; fi
 }

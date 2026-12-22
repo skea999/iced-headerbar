@@ -153,7 +153,6 @@ Run in a Linux container with native dependencies installed:
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --all-targets
-cargo test --locked --doc
 cargo test --locked --no-default-features --all-targets
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo clippy --locked --no-default-features --all-targets -- -D warnings

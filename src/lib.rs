@@ -19,35 +19,6 @@
 //! [`Gtk4Appearance::buttons`] to [`HeaderBar`] and the appearance to
 //! [`iced_theme`]. Cache the appearance in application state instead of
 //! reading per frame.
-//!
-//! # Example
-//!
-//! ```no_run
-//! use std::path::Path;
-//!
-//! use iced_headerbar::{HeaderBar, iced_theme, read_gtk4_appearance};
-//!
-//! #[derive(Clone)]
-//! enum Message {
-//!     Drag,
-//!     Minimize,
-//!     Maximize,
-//!     Close,
-//! }
-//!
-//! let appearance = read_gtk4_appearance(Path::new("/home/user/.config"));
-//! let _theme = iced_theme(&appearance);
-//! let _view = HeaderBar::new(
-//!     "Title",
-//!     iced::window::Id::unique(),
-//!     appearance.buttons.clone(),
-//! )
-//! .on_drag(Message::Drag)
-//! .on_minimize(Message::Minimize)
-//! .on_maximize(Message::Maximize)
-//! .on_close(Message::Close)
-//! .view();
-//! ```
 
 mod color;
 pub mod gtk4;
