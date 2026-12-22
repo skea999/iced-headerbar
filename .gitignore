@@ -1,4 +1,6 @@
 /target
-/artifacts
+# Build/test artifacts are ignored; only .gitkeep is tracked so CI mounts work.
+artifacts/*
+!artifacts/.gitkeep
 .DS_Store
 *.swp
