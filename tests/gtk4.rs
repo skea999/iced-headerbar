@@ -180,8 +180,12 @@ fn invalid_layout_falls_back_to_default() {
     assert!(appearance.present);
     assert!(default_buttons(&appearance.buttons));
 
+    // A syntactically valid layout with no supported buttons is preserved as
+    // an explicit empty layout instead of falling back to the default.
     write_gtk4(&home, "[Settings]\ngtk-decoration-layout=menu,icon\n", "");
-    assert!(default_buttons(&read_gtk4_appearance(&home).buttons));
+    let empty = read_gtk4_appearance(&home).buttons;
+    assert!(empty.left.is_empty());
+    assert!(empty.right.is_empty());
 }
 
 #[test]
@@ -628,6 +632,18 @@ fn css_supports_named_colors_alpha_shade_mix_and_space_rgb() {
     assert_eq!(colors.warning, "#ff000080");
     assert_eq!(colors.error, "#663399");
 
+    // GTK's alpha(color, ratio) multiplies the existing alpha channel.
+    let home = case("css-alpha-compound");
+    write_gtk4(
+        &home,
+        "",
+        "@define-color headerbar_bg_color alpha(#ff000080, 50%);\n@define-color headerbar_fg_color #ffffff;\n@define-color accent_bg_color #112233;\n@define-color success_color #00ff00;\n@define-color warning_color #ffff00;\n@define-color error_color #ff0000;\n",
+    );
+    let colors = read_gtk4_appearance(&home)
+        .colors
+        .expect("complete palette");
+    assert_eq!(colors.background, "#ff000040");
+
     let home = case("css-hex-rgba-transparent");
     let css = r#"
 @define-color headerbar_bg_color #f00a;
@@ -880,7 +896,7 @@ mod widget_tests {
     use iced::window;
 
     use super::*;
-    use iced_headerbar::{HEADER_HEIGHT, HeaderBar};
+    use iced_headerbar::{CONTROL_RADIUS, CONTROL_SIZE, HEADER_HEIGHT, HEADER_RADIUS, HeaderBar};
 
     #[derive(Clone, Debug)]
     enum DirectMessage {
@@ -900,8 +916,15 @@ mod widget_tests {
     }
 
     #[test]
+    fn header_bar_geometry_matches_cosmic_defaults() {
+        assert_eq!(HEADER_HEIGHT, 47.0);
+        assert_eq!(HEADER_RADIUS, 12.0);
+        assert_eq!(CONTROL_SIZE, 32.0);
+        assert_eq!(CONTROL_RADIUS, 16.0);
+    }
+
+    #[test]
     fn header_bar_builds_views_with_and_without_callbacks() {
-        assert!((HEADER_HEIGHT - 40.0).abs() < f32::EPSILON);
         let id = window::Id::unique();
         let layout = WindowButtonLayout::default();
         let view: Element<'static, DirectMessage> = HeaderBar::new("Title", id, layout.clone())
@@ -984,7 +1007,9 @@ mod theme_tests {
     use iced::widget::button;
 
     use super::*;
-    use iced_headerbar::{header_bar_style, header_button_style, iced_theme, parse_color};
+    use iced_headerbar::{
+        HEADER_RADIUS, header_bar_style, header_button_style, iced_theme, parse_color,
+    };
 
     fn colors() -> Gtk4Colors {
         Gtk4Colors {
@@ -1153,41 +1178,72 @@ mod theme_tests {
     }
 
     #[test]
-    fn header_styles_reflect_theme_status_and_radius() {
-        let theme = Theme::Dark;
-        let palette = theme.extended_palette();
-        let bar = header_bar_style(&theme, 12.0);
-        assert_eq!(bar.background, Some(palette.background.strong.color.into()));
-        assert_eq!(bar.text_color, Some(palette.background.strong.text));
-        assert_eq!(bar.border.radius, 12.0.into());
-
-        let close_hover = header_button_style(&theme, button::Status::Hovered, true, 6.0);
-        assert_eq!(
-            close_hover.background,
-            Some(palette.danger.base.color.into())
+    fn header_styles_are_transparent_with_top_only_corners() {
+        let custom = Theme::custom(
+            "gtk4-test",
+            iced::theme::Palette {
+                background: Color::from_rgb8(0x0a, 0x0b, 0x0c),
+                text: Color::from_rgb8(0x11, 0x22, 0x33),
+                primary: Color::from_rgb8(0xff, 0x00, 0x00),
+                success: Color::from_rgb8(0x00, 0xff, 0x00),
+                warning: Color::from_rgb8(0xff, 0xff, 0x00),
+                danger: Color::from_rgb8(0x00, 0x00, 0xff),
+            },
         );
-        assert_eq!(close_hover.text_color, palette.danger.base.text);
-        assert_eq!(close_hover.border.radius, 6.0.into());
-
-        let close_pressed = header_button_style(&theme, button::Status::Pressed, true, 6.0);
-        assert_eq!(
-            close_pressed.background,
-            Some(palette.danger.base.color.into())
-        );
-
-        for status in [button::Status::Active, button::Status::Disabled] {
-            let close = header_button_style(&theme, status, true, 6.0);
-            assert_eq!(close.background, None);
-            assert_eq!(close.text_color, palette.background.strong.text);
-            let other = header_button_style(&theme, status, false, 6.0);
-            assert_eq!(other.background, None);
+        for theme in [Theme::Dark, Theme::Light, custom] {
+            let bar = header_bar_style(&theme, HEADER_RADIUS);
+            assert_eq!(bar.background, None);
+            assert_eq!(bar.text_color, Some(theme.palette().text));
+            assert_eq!(
+                bar.border.radius,
+                iced::border::Radius {
+                    top_left: HEADER_RADIUS,
+                    top_right: HEADER_RADIUS,
+                    bottom_right: 0.0,
+                    bottom_left: 0.0,
+                }
+            );
         }
+    }
 
-        for status in [button::Status::Hovered, button::Status::Pressed] {
-            let other = header_button_style(&theme, status, false, 6.0);
-            assert_eq!(other.background, Some(palette.background.weak.color.into()));
-            assert_eq!(other.text_color, palette.background.weak.text);
-            assert_eq!(other.border.radius, 6.0.into());
+    #[test]
+    fn header_button_styles_use_text_colour_overlays() {
+        let custom = Theme::custom(
+            "gtk4-test",
+            iced::theme::Palette {
+                background: Color::from_rgb8(0x0a, 0x0b, 0x0c),
+                text: Color::from_rgb8(0x11, 0x22, 0x33),
+                primary: Color::from_rgb8(0xff, 0x00, 0x00),
+                success: Color::from_rgb8(0x00, 0xff, 0x00),
+                warning: Color::from_rgb8(0xff, 0xff, 0x00),
+                danger: Color::from_rgb8(0x00, 0x00, 0xff),
+            },
+        );
+        for theme in [Theme::Dark, Theme::Light, custom] {
+            let text = theme.palette().text;
+            for status in [button::Status::Active, button::Status::Disabled] {
+                let style = header_button_style(&theme, status, 16.0);
+                assert_eq!(style.background, None);
+                assert_eq!(style.text_color, text);
+                assert_eq!(style.border.radius, 16.0.into());
+            }
+            for (status, expected_alpha) in [
+                (button::Status::Hovered, 0.10),
+                (button::Status::Pressed, 0.16),
+            ] {
+                let style = header_button_style(&theme, status, 16.0);
+                assert_eq!(style.text_color, text);
+                assert_eq!(style.border.radius, 16.0.into());
+                match style.background {
+                    Some(iced::Background::Color(color)) => {
+                        assert!((color.a - expected_alpha).abs() < 1e-6);
+                        assert_eq!(color.r, text.r);
+                        assert_eq!(color.g, text.g);
+                        assert_eq!(color.b, text.b);
+                    }
+                    other => panic!("expected colour overlay, got {other:?}"),
+                }
+            }
         }
     }
 }

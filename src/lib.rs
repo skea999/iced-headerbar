@@ -13,7 +13,7 @@
 //!   [`parse_color`], [`header_bar_style`], and [`header_button_style`], with
 //!   `iced` as an optional dependency.
 //! - `--no-default-features`: builds only the pure GTK4 reader, layout parser,
-//!   and color types with no `iced` dependency.
+//!   and [`Gtk4Colors`] with no `iced` dependency.
 //!
 //! Use [`read_gtk4_appearance`] with a caller-resolved config root, then pass
 //! [`Gtk4Appearance::buttons`] to [`HeaderBar`] and the appearance to
@@ -30,7 +30,7 @@ pub mod theme;
 
 pub use gtk4::{Gtk4Appearance, Gtk4Colors, read_gtk4_appearance};
 #[cfg(feature = "widget")]
-pub use header::{HEADER_HEIGHT, HeaderBar};
+pub use header::{CONTROL_RADIUS, CONTROL_SIZE, HEADER_HEIGHT, HEADER_RADIUS, HeaderBar};
 pub use layout::{WindowButton, WindowButtonLayout};
 #[cfg(feature = "widget")]
 pub use theme::{header_bar_style, header_button_style, iced_theme, parse_color};

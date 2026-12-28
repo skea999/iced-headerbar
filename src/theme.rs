@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 skea999
-//! iced theme conversion and header bar widget styles.
+//! iced theme conversion and COSMIC-style header bar widget styles.
 
 use iced::theme::Palette;
 use iced::widget::{button, container};
-use iced::{Border, Color, Theme};
+use iced::{Background, Border, Color, Theme, border::Radius};
 
 use crate::color::parse_hex;
 use crate::gtk4::{Gtk4Appearance, Gtk4Colors};
+
+const HOVER_ALPHA: f32 = 0.10;
+const PRESSED_ALPHA: f32 = 0.16;
 
 /// Parse a `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa` color into an iced color.
 ///
@@ -62,60 +65,48 @@ pub fn iced_theme(appearance: &Gtk4Appearance) -> Theme {
     }
 }
 
-/// Client-side header bar container style derived from the extended palette.
+/// Transparent COSMIC-style header bar surface with only the top corners
+/// rounded; the bottom edge stays flush with the window body.
 ///
-/// Uses `background.strong` for both background and text, with the supplied
-/// border radius in logical pixels.
+/// The bottom corners always have radius `0`. The surface paints no
+/// background so the window's rounded background shows through.
 #[must_use]
 pub fn header_bar_style(theme: &Theme, radius: f32) -> container::Style {
-    let palette = theme.extended_palette();
     container::Style {
-        background: Some(palette.background.strong.color.into()),
-        text_color: Some(palette.background.strong.text),
+        background: None,
+        text_color: Some(theme.palette().text),
         border: Border {
-            radius: radius.into(),
+            radius: Radius {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: 0.0,
+                bottom_left: 0.0,
+            },
             ..Border::default()
         },
         ..container::Style::default()
     }
 }
 
-/// Header bar window-control button style.
+/// COSMIC-style pill window-control button style.
 ///
-/// Close buttons use the danger accent while hovered or pressed; other
-/// controls use the weak background for hover/press. Active and disabled
-/// controls have no background and use the header text color. The supplied
-/// border radius is applied in logical pixels.
+/// Controls are transparent at rest, show a faint text-colour overlay on
+/// hover, and a stronger overlay while pressed. Active and disabled controls
+/// paint no background. The supplied `radius` is applied in logical pixels.
 #[must_use]
-pub fn header_button_style(
-    theme: &Theme,
-    status: button::Status,
-    close: bool,
-    radius: f32,
-) -> button::Style {
-    let palette = theme.extended_palette();
-    let (background, text_color) = if close {
-        match status {
-            button::Status::Hovered | button::Status::Pressed => {
-                (Some(palette.danger.base.color), palette.danger.base.text)
-            }
-            button::Status::Active | button::Status::Disabled => {
-                (None, palette.background.strong.text)
-            }
-        }
-    } else {
-        match status {
-            button::Status::Hovered | button::Status::Pressed => (
-                Some(palette.background.weak.color),
-                palette.background.weak.text,
-            ),
-            button::Status::Active | button::Status::Disabled => {
-                (None, palette.background.strong.text)
-            }
-        }
+pub fn header_button_style(theme: &Theme, status: button::Status, radius: f32) -> button::Style {
+    let text_color = theme.palette().text;
+    let alpha = match status {
+        button::Status::Hovered => HOVER_ALPHA,
+        button::Status::Pressed => PRESSED_ALPHA,
+        button::Status::Active | button::Status::Disabled => 0.0,
     };
+    let background = (alpha > 0.0).then_some(Background::Color(Color {
+        a: alpha,
+        ..text_color
+    }));
     button::Style {
-        background: background.map(Into::into),
+        background,
         text_color,
         border: Border {
             radius: radius.into(),

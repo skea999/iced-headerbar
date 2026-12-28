@@ -617,7 +617,10 @@ fn parse_color_expression(
                 return None;
             }
             let color = parse_color_expression(args[0], definitions, stack, depth + 1)?;
-            let alpha = parse_alpha_u8(args[1])?;
+            let ratio = parse_alpha_u8(args[1])?;
+            let alpha = (f32::from(color.alpha) * f32::from(ratio) / 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
             return Some(Rgba { alpha, ..color });
         }
         if name.eq_ignore_ascii_case("shade") {

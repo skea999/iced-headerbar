@@ -69,12 +69,36 @@ fn parse_rejects_more_than_one_colon() {
 }
 
 #[test]
-fn parse_rejects_layouts_without_recognized_buttons() {
+fn parse_keeps_valid_empty_layouts_and_rejects_empty_values() {
     assert!(WindowButtonLayout::parse("").is_none());
     assert!(WindowButtonLayout::parse("   ").is_none());
-    assert!(WindowButtonLayout::parse("menu,icon").is_none());
-    assert!(WindowButtonLayout::parse(":").is_none());
-    assert!(WindowButtonLayout::parse("menu:spacer").is_none());
+    for value in ["menu,icon", ":", "menu:spacer", ":menu"] {
+        let layout = WindowButtonLayout::parse(value).expect("valid empty layout");
+        assert!(layout.left.is_empty(), "value {value:?}");
+        assert!(layout.right.is_empty(), "value {value:?}");
+    }
+}
+
+#[test]
+fn normalize_removes_duplicates_preserving_first_order() {
+    let layout = WindowButtonLayout {
+        left: vec![
+            WindowButton::Close,
+            WindowButton::Minimize,
+            WindowButton::Close,
+        ],
+        right: vec![
+            WindowButton::Minimize,
+            WindowButton::Maximize,
+            WindowButton::Close,
+        ],
+    };
+    let normalized = layout.normalized();
+    assert_layout(
+        &normalized,
+        &[WindowButton::Close, WindowButton::Minimize],
+        &[WindowButton::Maximize],
+    );
 }
 
 #[test]
@@ -102,7 +126,10 @@ fn parse_trims_quotes_and_whitespace() {
 
 #[test]
 fn parse_ignores_whitespace_only_and_malformed_quotes() {
-    assert!(WindowButtonLayout::parse(" \"close\" \"minimize\" ").is_none());
+    let malformed = WindowButtonLayout::parse(" \"close\" \"minimize\" ")
+        .expect("valid tokens, none recognized");
+    assert!(malformed.left.is_empty());
+    assert!(malformed.right.is_empty());
     assert!(WindowButtonLayout::parse("close, ,minimize").is_some());
     assert!(WindowButtonLayout::parse("\"close\"").is_some());
 }

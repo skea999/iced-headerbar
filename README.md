@@ -10,10 +10,11 @@ The crate has two parts:
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` and
   `gtk-4.0/gtk.css` using safe, bounded, no-follow Rust readers. No GTK
   bindings, no C libraries, no `unsafe`.
-- **iced widget** (default `widget` feature): a generic `HeaderBar` builder
-  with centered title, draggable area, and minimize/maximize/close controls,
-  plus an `iced_theme` converter that maps the GTK4 palette into an iced
-  `Theme`.
+- **iced widget** (default `widget` feature): a COSMIC-style `HeaderBar`
+  builder with a transparent 47 px surface rounded only at the top corners, a
+  centered bold 14 px title, full-bar drag area, and 32 px pill
+  minimize/maximize/close controls, plus an `iced_theme` converter that maps
+  the GTK4 palette into an iced `Theme`.
 
 ## Contents
 
@@ -35,7 +36,9 @@ values, duplicate keys last-wins; malformed or differently named sections end
 - `gtk-decoration-layout` -> button order/visibility (`left:right`; tokens
   `minimize`, `maximize`, `close`; unknown tokens ignored; duplicates keep the
   first occurrence across both sides; at most three buttons; a missing colon
-  means all right; invalid separators fall back to the default right-side
+  means all right; a syntactically valid layout with no supported buttons
+  (for example `:` or `:menu`) keeps an explicit empty layout; invalid
+  separators and empty values fall back to the default right-side
   `minimize,maximize,close`). Surrounding quotes/whitespace are trimmed.
 - `gtk-application-prefer-dark-theme` -> light/dark fallback (`true`/`1`/`yes`/
   `on`, case-insensitive; invalid values mean false)
@@ -58,8 +61,9 @@ not contribute declarations):
   required for `Gtk4Appearance::colors`; otherwise `colors` is `None`.
 - Supported color expressions: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, CSS
   named colors, `transparent`, `rgb()`/`rgba()` with comma or space syntax
-  (including `/ alpha`), `alpha(color, ratio)`, `shade(color, factor)`
-  (multiplies RGB channels, clamped to 0..255), `mix(first, second, weight)`
+  (including `/ alpha`), `alpha(color, ratio)` (multiplies the existing alpha
+  channel), `shade(color, factor)` (multiplies RGB channels, clamped to
+  0..255), `mix(first, second, weight)`
   (linear RGBA interpolation), and `@name` references. References and nested
   functions are capped at depth 32 with cycle rejection. Results normalize to
   lowercase `#rrggbb` or `#rrggbbaa` (alpha retained when non-opaque).
@@ -98,13 +102,13 @@ dark configuration uses `Theme::Dark`.
 | Feature | Default | Effect |
 |---------|---------|--------|
 | `widget` | yes | Enables `HeaderBar`, `iced_theme`, `parse_color`, `header_bar_style`, `header_button_style`, and optional `iced` 0.14 with minimal `wayland` + `thread-pool` + `tiny-skia` features. The consuming application selects its renderer/runtime backend through its own `iced` dependency (feature unification is additive). |
-| none | no | `--no-default-features` builds only the pure GTK4 reader, layout parser, and color types with no `iced` dependency. |
+| none | no | `--no-default-features` builds only the pure GTK4 reader, layout parser, and `Gtk4Colors` with no `iced` dependency. |
 
 ## Usage
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.2" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.2.0" }
 ```
 
 ```rust
@@ -113,7 +117,7 @@ use iced_headerbar::{HeaderBar, iced_theme, read_gtk4_appearance};
 let appearance = read_gtk4_appearance(&config_home);
 let theme = iced_theme(&appearance);
 let header = HeaderBar::new(title, window_id, appearance.buttons.clone())
-    .radius(8.0) // default radius is 8.0 logical pixels
+    .radius(12.0) // default top corner radius is 12.0 logical pixels
     .on_drag(DragWindow(window_id))
     .on_minimize(MinimizeWindow(window_id))
     .on_maximize(MaximizeWindow(window_id))
@@ -123,16 +127,21 @@ let header = HeaderBar::new(title, window_id, appearance.buttons.clone())
 
 Callbacks accept either a direct `Message` value or a
 `FnOnce(window::Id) -> Message` factory; factories receive the header bar's
-window id. Controls without a matching callback are omitted. The title is
-centered between equal-width left/right control slots and the title press area
-does not bind double-click maximize (iced dispatches press immediately, so
-drag and maximize would both fire).
+window id. Controls without a matching callback are omitted. The surface is
+transparent with a top-only corner radius; the consuming window must be
+transparent and paint the window body background (with matching top corners)
+for the rounded corners to show. Controls are 32 px pills with a radius of
+16 px; the title is centered between equal-width left/right control slots,
+never wraps, and is clipped to the available title width. The full bar outside
+the controls is draggable; control buttons capture their own presses. The
+title drag area does not bind double-click maximize (iced dispatches press
+immediately, so drag and maximize would both fire).
 
 For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.1.2", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.2.0", default-features = false }
 ```
 
 ## Prerequisites and platform

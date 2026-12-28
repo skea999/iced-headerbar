@@ -1,6 +1,6 @@
 [package]
 name = "iced-headerbar"
-version = "0.1.2"
+version = "0.2.0"
 description = "Reusable client-side iced header bar and pure GTK4 appearance reader"
 keywords = [ "wayland", "gtk4", "headerbar", "iced" ]
 categories = [ "gui" ]

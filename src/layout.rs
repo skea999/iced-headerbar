@@ -16,8 +16,9 @@ pub enum WindowButton {
 /// Parsed `gtk-decoration-layout` (standard GNOME/GTK/XDG layout syntax).
 ///
 /// Parsed layouts contain at most three unique buttons across both sides.
-/// Manually constructed layouts may have larger vectors; [`crate::HeaderBar`]
-/// normalizes them to the same bounded invariant when rendering. Fields are
+/// Manually constructed layouts may have larger vectors; call
+/// [`WindowButtonLayout::normalized`] (or use [`crate::HeaderBar`], which
+/// normalizes automatically) to enforce the same bounded invariant. Fields are
 /// public for compatibility; prefer [`WindowButtonLayout::parse`] for config
 /// input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,12 +49,15 @@ impl WindowButtonLayout {
     /// whitespace and quotes are trimmed. Unknown tokens (for example `menu`
     /// or `icon`) are ignored. Each recognized button appears at most once
     /// across both sides, keeping its first occurrence, so the result holds at
-    /// most three buttons. Returns `None` when no recognized button remains or
-    /// the separator is invalid (multiple colons).
+    /// most three buttons. Returns `None` only when the value is empty after
+    /// trimming or the separator is invalid (multiple colons). A syntactically
+    /// valid layout with no supported buttons (for example `:` or `:menu`)
+    /// returns an empty layout, so GTK's explicit "no buttons" choice is
+    /// preserved instead of falling back to the default controls.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let trimmed = value.trim().trim_matches('"');
-        if trimmed.is_empty() {
+        if trimmed.trim().is_empty() {
             return None;
         }
         let (left_text, right_text) = match trimmed.split_once(':') {
@@ -72,12 +76,7 @@ impl WindowButtonLayout {
         } else {
             parse_layout_buttons(right_text, &mut seen)
         };
-        let layout = Self { left, right };
-        if layout.left.is_empty() && layout.right.is_empty() {
-            None
-        } else {
-            Some(layout)
-        }
+        Some(Self { left, right })
     }
 
     /// Whether a button appears on either side.
@@ -87,8 +86,11 @@ impl WindowButtonLayout {
     }
 
     /// Return a layout with duplicates removed and at most three buttons.
-    #[cfg(feature = "widget")]
-    pub(crate) fn normalized(&self) -> Self {
+    ///
+    /// The first occurrence of each button wins across left then right; order
+    /// within each side is preserved.
+    #[must_use]
+    pub fn normalized(&self) -> Self {
         let mut seen = [false; 3];
         let mut left = Vec::new();
         let mut right = Vec::new();
@@ -125,7 +127,7 @@ fn push_unique(button: WindowButton, seen: &mut [bool; 3], buttons: &mut Vec<Win
         WindowButton::Maximize => 1,
         WindowButton::Close => 2,
     };
-    if !seen[index] && seen.iter().filter(|seen| **seen).count() < 3 {
+    if !seen[index] {
         seen[index] = true;
         buttons.push(button);
     }
