@@ -62,8 +62,8 @@ not contribute declarations):
 - Supported color expressions: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, CSS
   named colors, `transparent`, `rgb()`/`rgba()` with comma or space syntax
   (including `/ alpha`), `alpha(color, ratio)` (multiplies the existing alpha
-  channel), `shade(color, factor)` (multiplies RGB channels, clamped to
-  0..255), `mix(first, second, weight)`
+  channel), `shade(color, factor)` (multiplies HSL lightness, clamped to
+  0..1, preserving alpha), `mix(first, second, weight)`
   (linear RGBA interpolation), and `@name` references. References and nested
   functions are capped at depth 32 with cycle rejection. Results normalize to
   lowercase `#rrggbb` or `#rrggbbaa` (alpha retained when non-opaque).
@@ -108,7 +108,7 @@ dark configuration uses `Theme::Dark`.
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.2.0" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.3.0" }
 ```
 
 ```rust
@@ -118,6 +118,11 @@ let appearance = read_gtk4_appearance(&config_home);
 let theme = iced_theme(&appearance);
 let header = HeaderBar::new(title, window_id, appearance.buttons.clone())
     .radius(12.0) // default top corner radius is 12.0 logical pixels
+    .maximized(is_maximized)
+    .minimize_tooltip("Minimize")
+    .maximize_tooltip("Maximize")
+    .restore_tooltip("Restore")
+    .close_tooltip("Close")
     .on_drag(DragWindow(window_id))
     .on_minimize(MinimizeWindow(window_id))
     .on_maximize(MaximizeWindow(window_id))
@@ -133,15 +138,16 @@ transparent and paint the window body background (with matching top corners)
 for the rounded corners to show. Controls are 32 px pills with a radius of
 16 px; the title is centered between equal-width left/right control slots,
 never wraps, and is clipped to the available title width. The full bar outside
-the controls is draggable; control buttons capture their own presses. The
-title drag area does not bind double-click maximize (iced dispatches press
-immediately, so drag and maximize would both fire).
+the controls is draggable; control buttons capture their own presses. With
+`maximized(true)`, the maximize control shows the restore glyph and uses the
+restore tooltip. Optional tooltip text is shown on hover, and a double click
+on the bar emits the maximize callback when one is configured.
 
 For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.2.0", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.3.0", default-features = false }
 ```
 
 ## Prerequisites and platform

@@ -630,10 +630,11 @@ fn parse_color_expression(
             }
             let color = parse_color_expression(args[0], definitions, stack, depth + 1)?;
             let factor = parse_shade_factor(args[1])?;
+            let (red, green, blue) = shade_rgb(color.red, color.green, color.blue, factor);
             return Some(Rgba {
-                red: scale_channel(color.red, factor),
-                green: scale_channel(color.green, factor),
-                blue: scale_channel(color.blue, factor),
+                red,
+                green,
+                blue,
                 alpha: color.alpha,
             });
         }
@@ -805,8 +806,58 @@ fn parse_shade_factor(text: &str) -> Option<f32> {
     Some(value)
 }
 
-fn scale_channel(channel: u8, factor: f32) -> u8 {
-    (f32::from(channel) * factor).round().clamp(0.0, 255.0) as u8
+/// Apply GTK's `shade(color, factor)`: multiply the HSL lightness by `factor`
+/// and convert back to sRGB, preserving alpha separately.
+fn shade_rgb(red: u8, green: u8, blue: u8, factor: f32) -> (u8, u8, u8) {
+    let r = f32::from(red) / 255.0;
+    let g = f32::from(green) / 255.0;
+    let b = f32::from(blue) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0;
+    let delta = max - min;
+    let (hue, saturation) = if delta <= f32::EPSILON {
+        (0.0, 0.0)
+    } else {
+        let saturation = if lightness > 0.5 {
+            delta / (2.0 - max - min)
+        } else {
+            delta / (max + min)
+        };
+        let hue = if max == r {
+            ((g - b) / delta + if g < b { 6.0 } else { 0.0 }) / 6.0
+        } else if max == g {
+            ((b - r) / delta + 2.0) / 6.0
+        } else {
+            ((r - g) / delta + 4.0) / 6.0
+        };
+        (hue, saturation)
+    };
+    let lightness = (lightness * factor).clamp(0.0, 1.0);
+    let m2 = if lightness <= 0.5 {
+        lightness * (1.0 + saturation)
+    } else {
+        lightness + saturation - lightness * saturation
+    };
+    let m1 = 2.0 * lightness - m2;
+    let channel = |hue: f32| {
+        let hue = hue.rem_euclid(1.0);
+        let value = if hue < 1.0 / 6.0 {
+            m1 + (m2 - m1) * hue * 6.0
+        } else if hue < 0.5 {
+            m2
+        } else if hue < 2.0 / 3.0 {
+            m1 + (m2 - m1) * (2.0 / 3.0 - hue) * 6.0
+        } else {
+            m1
+        };
+        (value * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    (
+        channel(hue + 1.0 / 3.0),
+        channel(hue),
+        channel(hue - 1.0 / 3.0),
+    )
 }
 
 fn mix_channel(first: u8, second: u8, weight: f32) -> u8 {

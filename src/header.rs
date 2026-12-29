@@ -2,8 +2,10 @@
 // Copyright (C) 2026 skea999
 //! Reusable client-side window header bar widget for iced.
 
+use std::time::Duration;
+
 use iced::widget::text::Wrapping;
-use iced::widget::{button, container, mouse_area, row, text};
+use iced::widget::{button, container, mouse_area, row, text, tooltip};
 use iced::window;
 use iced::{Alignment, Element, Fill, Font, Length, Padding, font::Weight};
 
@@ -28,6 +30,11 @@ const SIDE_PADDING: f32 = 7.0;
 const CONTROL_SPACING: f32 = 8.0;
 const CONTROL_ICON_SIZE: f32 = 16.0;
 const TITLE_SIZE: f32 = 14.0;
+const TOOLTIP_DELAY: Duration = Duration::from_millis(350);
+const MAXIMIZE_GLYPH: &str = "□";
+const RESTORE_GLYPH: &str = "❐";
+const MINIMIZE_GLYPH: &str = "−";
+const CLOSE_GLYPH: &str = "✕";
 
 /// Convert either a direct message or a `window::Id` message factory.
 #[doc(hidden)]
@@ -59,20 +66,61 @@ where
     }
 }
 
+/// Tooltip strings consumed while rendering window controls.
+#[derive(Default)]
+struct ControlHints {
+    minimize: Option<String>,
+    maximize: Option<String>,
+    restore: Option<String>,
+    close: Option<String>,
+}
+
+impl ControlHints {
+    fn take(&mut self, control: WindowButton, maximized: bool) -> Option<String> {
+        match control {
+            WindowButton::Minimize => self.minimize.take(),
+            WindowButton::Maximize if maximized => {
+                self.restore.take().or_else(|| self.maximize.take())
+            }
+            WindowButton::Maximize => self.maximize.take(),
+            WindowButton::Close => self.close.take(),
+        }
+    }
+}
+
+/// Window-control callbacks consumed while rendering the control rows.
+struct ControlCallbacks<Message> {
+    minimize: Option<Message>,
+    maximize: Option<Message>,
+    close: Option<Message>,
+}
+
+impl<Message> ControlCallbacks<Message> {
+    fn take(&mut self, control: WindowButton) -> Option<Message> {
+        match control {
+            WindowButton::Minimize => self.minimize.take(),
+            WindowButton::Maximize => self.maximize.take(),
+            WindowButton::Close => self.close.take(),
+        }
+    }
+}
+
 /// Builder for a COSMIC-style client-side iced header bar.
 ///
 /// The bar is [`HEADER_HEIGHT`] logical pixels tall with a transparent
 /// surface rounded only at the top corners, a centered 14 px bold title, and
 /// [`CONTROL_SIZE`] pill controls between equal-width left and right slots.
 /// Controls without a matching callback are omitted. Presses anywhere on the
-/// bar outside a control start a window drag. The title press area does not
-/// bind double-click maximize because iced dispatches press immediately; use
-/// `on_drag` only for dragging.
+/// bar outside a control start a window drag, and a double click on the bar
+/// emits the maximize callback when one is configured. Optional tooltip text
+/// is shown above/below each control on hover.
 pub struct HeaderBar<Message> {
     title: String,
     id: window::Id,
     layout: WindowButtonLayout,
     radius: f32,
+    maximized: bool,
+    hints: ControlHints,
     on_drag: Option<Message>,
     on_minimize: Option<Message>,
     on_maximize: Option<Message>,
@@ -91,6 +139,8 @@ impl<Message> HeaderBar<Message> {
             id,
             layout: layout.normalized(),
             radius: HEADER_RADIUS,
+            maximized: false,
+            hints: ControlHints::default(),
             on_drag: None,
             on_minimize: None,
             on_maximize: None,
@@ -105,6 +155,44 @@ impl<Message> HeaderBar<Message> {
     #[must_use]
     pub fn radius(mut self, radius: f32) -> Self {
         self.radius = radius;
+        self
+    }
+
+    /// Select the maximized window state.
+    ///
+    /// When maximized, the maximize control displays the restore glyph and
+    /// uses the restore tooltip (falling back to the maximize tooltip).
+    #[must_use]
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.maximized = maximized;
+        self
+    }
+
+    /// Set the tooltip text shown for the minimize control.
+    #[must_use]
+    pub fn minimize_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.hints.minimize = Some(text.into());
+        self
+    }
+
+    /// Set the tooltip text shown for the maximize control.
+    #[must_use]
+    pub fn maximize_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.hints.maximize = Some(text.into());
+        self
+    }
+
+    /// Set the tooltip text shown for the restore (maximized maximize) control.
+    #[must_use]
+    pub fn restore_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.hints.restore = Some(text.into());
+        self
+    }
+
+    /// Set the tooltip text shown for the close control.
+    #[must_use]
+    pub fn close_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.hints.close = Some(text.into());
         self
     }
 
@@ -136,7 +224,8 @@ impl<Message> HeaderBar<Message> {
         self
     }
 
-    /// Emit `message` when the maximize control is pressed.
+    /// Emit `message` when the maximize control is pressed or the bar is
+    /// double-clicked.
     ///
     /// Accepts a direct `Message` or an `FnOnce(window::Id) -> Message`
     /// factory.
@@ -177,34 +266,22 @@ impl<Message> HeaderBar<Message> {
             id: _,
             layout,
             radius,
+            maximized,
+            mut hints,
             on_drag,
-            mut on_minimize,
-            mut on_maximize,
-            mut on_close,
+            on_minimize,
+            on_maximize,
+            on_close,
         } = self;
+        let on_double_click = on_maximize.clone();
+        let mut callbacks = ControlCallbacks {
+            minimize: on_minimize,
+            maximize: on_maximize,
+            close: on_close,
+        };
         let WindowButtonLayout { left, right } = layout;
-        let mut left_group = row![];
-        let mut left_count = 0_usize;
-        for control in left {
-            let message =
-                take_control_message(control, &mut on_minimize, &mut on_maximize, &mut on_close);
-            if let Some(element) = button_for(control, message) {
-                left_group = left_group.push(element);
-                left_count += 1;
-            }
-        }
-        let mut right_group = row![];
-        let mut right_count = 0_usize;
-        for control in right {
-            let message =
-                take_control_message(control, &mut on_minimize, &mut on_maximize, &mut on_close);
-            if let Some(element) = button_for(control, message) {
-                right_group = right_group.push(element);
-                right_count += 1;
-            }
-        }
-        let left_group = left_group.spacing(CONTROL_SPACING);
-        let right_group = right_group.spacing(CONTROL_SPACING);
+        let (left_group, left_count) = control_row(left, maximized, &mut callbacks, &mut hints);
+        let (right_group, right_count) = control_row(right, maximized, &mut callbacks, &mut hints);
         // Reserve equal-width side slots so the title stays centered even
         // when only one side has controls (the default layout has three right).
         let max_count = left_count.max(right_count);
@@ -253,52 +330,79 @@ impl<Message> HeaderBar<Message> {
             .into();
         // Wrap the whole surface so padding and empty side slots drag too.
         // Window control buttons capture their own presses before this runs.
-        match on_drag {
-            Some(message) => mouse_area(surface).on_press(message).into(),
-            None => surface,
+        match (on_drag, on_double_click) {
+            (Some(drag), Some(double_click)) => mouse_area(surface)
+                .on_press(drag)
+                .on_double_click(double_click)
+                .into(),
+            (Some(drag), None) => mouse_area(surface).on_press(drag).into(),
+            (None, Some(double_click)) => mouse_area(surface).on_double_click(double_click).into(),
+            (None, None) => surface,
         }
     }
 }
 
-fn take_control_message<Message>(
-    control: WindowButton,
-    on_minimize: &mut Option<Message>,
-    on_maximize: &mut Option<Message>,
-    on_close: &mut Option<Message>,
-) -> Option<Message> {
+fn control_row<Message: Clone + 'static>(
+    controls: Vec<WindowButton>,
+    maximized: bool,
+    callbacks: &mut ControlCallbacks<Message>,
+    hints: &mut ControlHints,
+) -> (iced::widget::Row<'static, Message>, usize) {
+    let mut elements = Vec::new();
+    for control in controls {
+        let message = callbacks.take(control);
+        let hint = hints.take(control, maximized);
+        if let Some(element) = button_for(control, message, hint, maximized) {
+            elements.push(element);
+        }
+    }
+    let count = elements.len();
+    (
+        iced::widget::Row::with_children(elements).spacing(CONTROL_SPACING),
+        count,
+    )
+}
+
+fn control_glyph(control: WindowButton, maximized: bool) -> (&'static str, f32) {
     match control {
-        WindowButton::Minimize => on_minimize.take(),
-        WindowButton::Maximize => on_maximize.take(),
-        WindowButton::Close => on_close.take(),
+        WindowButton::Minimize => (MINIMIZE_GLYPH, CONTROL_ICON_SIZE),
+        WindowButton::Maximize if maximized => (RESTORE_GLYPH, CONTROL_ICON_SIZE - 1.0),
+        WindowButton::Maximize => (MAXIMIZE_GLYPH, CONTROL_ICON_SIZE - 1.0),
+        WindowButton::Close => (CLOSE_GLYPH, CONTROL_ICON_SIZE - 1.0),
     }
 }
 
 fn button_for<Message>(
     control: WindowButton,
     message: Option<Message>,
+    hint: Option<String>,
+    maximized: bool,
 ) -> Option<Element<'static, Message>>
 where
     Message: Clone + 'static,
 {
     let message = message?;
-    let (label, size) = match control {
-        WindowButton::Minimize => ("−", CONTROL_ICON_SIZE),
-        WindowButton::Maximize => ("□", CONTROL_ICON_SIZE - 1.0),
-        WindowButton::Close => ("✕", CONTROL_ICON_SIZE - 1.0),
-    };
-    Some(
-        button(
-            container(text(label).size(size))
-                .width(Fill)
-                .height(Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center),
-        )
-        .width(Length::Fixed(CONTROL_SIZE))
-        .height(Length::Fixed(CONTROL_SIZE))
-        .padding(0)
-        .style(|theme, status| header_button_style(theme, status, CONTROL_RADIUS))
-        .on_press(message)
-        .into(),
+    let (label, size) = control_glyph(control, maximized);
+    let button: Element<'static, Message> = button(
+        container(text(label).size(size))
+            .width(Fill)
+            .height(Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
     )
+    .width(Length::Fixed(CONTROL_SIZE))
+    .height(Length::Fixed(CONTROL_SIZE))
+    .padding(0)
+    .style(|theme, status| header_button_style(theme, status, CONTROL_RADIUS))
+    .on_press(message)
+    .into();
+    Some(match hint {
+        Some(hint) => tooltip::Tooltip::new(button, text(hint).size(12), tooltip::Position::Bottom)
+            .gap(4)
+            .padding(4)
+            .delay(TOOLTIP_DELAY)
+            .style(container::rounded_box)
+            .into(),
+        None => button,
+    })
 }

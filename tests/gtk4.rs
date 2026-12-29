@@ -610,6 +610,28 @@ fn css_color_scheme_parsing_is_case_insensitive_and_last_wins() {
 }
 
 #[test]
+fn css_shade_multiplies_hsl_lightness_and_preserves_alpha() {
+    let home = case("css-shade-hsl");
+    let css = r#"
+@define-color headerbar_bg_color shade(#ff0000, 1.25);
+@define-color headerbar_fg_color alpha(shade(#ff000080, 1.25), 100%);
+@define-color accent_bg_color shade(#ff8000, 10);
+@define-color success_color shade(#808080, 0.5);
+@define-color warning_color shade(#336699, 0);
+@define-color error_color #ff0000;
+"#;
+    write_gtk4(&home, "", css);
+    let colors = read_gtk4_appearance(&home)
+        .colors
+        .expect("complete palette");
+    assert_eq!(colors.background, "#ff4040");
+    assert_eq!(colors.foreground, "#ff404080");
+    assert_eq!(colors.primary, "#ffffff");
+    assert_eq!(colors.success, "#404040");
+    assert_eq!(colors.warning, "#000000");
+}
+
+#[test]
 fn css_supports_named_colors_alpha_shade_mix_and_space_rgb() {
     let home = case("css-color-functions");
     let css = r#"
@@ -945,7 +967,20 @@ mod widget_tests {
             .view();
         let _ = view;
 
-        let view: Element<'static, DirectMessage> = HeaderBar::new("Title", id, layout).view();
+        let view: Element<'static, DirectMessage> = HeaderBar::new("Title", id, layout)
+            .maximized(true)
+            .minimize_tooltip("Minimize")
+            .maximize_tooltip("Maximize")
+            .restore_tooltip("Restore")
+            .close_tooltip("Close")
+            .on_drag(DirectMessage::Drag)
+            .on_minimize(DirectMessage::Minimize)
+            .on_maximize(DirectMessage::Maximize)
+            .on_close(DirectMessage::Close)
+            .view();
+        let _ = view;
+        let view: Element<'static, DirectMessage> =
+            HeaderBar::new("Title", id, WindowButtonLayout::default()).view();
         let _ = view;
     }
 
