@@ -9,14 +9,14 @@ use iced::widget::{button, container, mouse_area, row, text, tooltip};
 use iced::window;
 use iced::{Alignment, Element, Fill, Font, Length, Padding, font::Weight};
 
-use crate::layout::{WindowButton, WindowButtonLayout};
 use crate::theme::{header_bar_style, header_button_style};
+use iced_gtk_theme::{WindowButton, WindowButtonLayout};
 
 /// Header bar height in logical pixels (COSMIC standard density).
 pub const HEADER_HEIGHT: f32 = 47.0;
 
 /// Default top corner radius in logical pixels (COSMIC window radius: 8 + 4).
-pub const HEADER_RADIUS: f32 = 12.0;
+pub const HEADER_RADIUS: f32 = iced_gtk_theme::WINDOW_RADIUS;
 
 /// Window control hit area in logical pixels.
 pub const CONTROL_SIZE: f32 = 32.0;

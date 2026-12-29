@@ -17,7 +17,7 @@ pub enum WindowButton {
 ///
 /// Parsed layouts contain at most three unique buttons across both sides.
 /// Manually constructed layouts may have larger vectors; call
-/// [`WindowButtonLayout::normalized`] (or use [`crate::HeaderBar`], which
+/// [`WindowButtonLayout::normalized`] (or use `HeaderBar`, which
 /// normalizes automatically) to enforce the same bounded invariant. Fields are
 /// public for compatibility; prefer [`WindowButtonLayout::parse`] for config
 /// input.

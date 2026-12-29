@@ -1,20 +1,23 @@
 # iced-headerbar
 
-Reusable client-side header bar and GTK4 appearance reader for
-[iced](https://iced.rs) 0.14 applications.
+Workspace with two reusable crates for [iced](https://iced.rs) 0.14
+applications:
 
-The crate has two parts:
-
-- **Pure GTK4 appearance reader** (always available, no iced dependency when
-  built with `--no-default-features`): parses
+- **`iced-gtk-theme`** (`crates/iced-gtk-theme`): pure GTK4 appearance reader
+  plus the shared COSMIC/GNOME-style theme. It parses
   `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` and
-  `gtk-4.0/gtk.css` using safe, bounded, no-follow Rust readers. No GTK
-  bindings, no C libraries, no `unsafe`.
-- **iced widget** (default `widget` feature): a COSMIC-style `HeaderBar`
-  builder with a transparent 47 px surface rounded only at the top corners, a
-  centered bold 14 px title, full-bar drag area, and 32 px pill
-  minimize/maximize/close controls, plus an `iced_theme` converter that maps
-  the GTK4 palette into an iced `Theme`.
+  `gtk-4.0/gtk.css` using safe, bounded, no-follow Rust readers, builds the
+  custom extended palette from the six GTK4 colors, and exposes generic styles
+  for surfaces, cards, navigation, buttons, inputs, pick lists, banners, and
+  status bars. Without the default `theme` feature it builds with no iced
+  dependency and exposes only the pure reader and layout model.
+- **`iced-headerbar`** (workspace root): COSMIC-style `HeaderBar` widget with a
+  transparent 47 px surface rounded only at the top corners, a centered bold
+  14 px title, full-bar drag area, and 32 px pill minimize/maximize/close
+  controls. It depends on `iced-gtk-theme` and re-exports the GTK4 reader so
+  existing `iced-headerbar` consumers keep the same API.
+
+Both crates are `GPL-3.0-or-later`.
 
 ## Contents
 
@@ -101,14 +104,39 @@ dark configuration uses `Theme::Dark`.
 
 | Feature | Default | Effect |
 |---------|---------|--------|
-| `widget` | yes | Enables `HeaderBar`, `iced_theme`, `parse_color`, `header_bar_style`, `header_button_style`, and optional `iced` 0.14 with minimal `wayland` + `thread-pool` + `tiny-skia` features. The consuming application selects its renderer/runtime backend through its own `iced` dependency (feature unification is additive). |
-| none | no | `--no-default-features` builds only the pure GTK4 reader, layout parser, and `Gtk4Colors` with no `iced` dependency. |
+| `iced-headerbar` `widget` | yes | Enables `HeaderBar`, `iced_theme`, `parse_color`, `header_bar_style`, `header_button_style`, and optional `iced` 0.14 with minimal `wayland` + `thread-pool` + `tiny-skia` features. Requires `iced-gtk-theme/theme`. |
+| `iced-headerbar` none | no | `--no-default-features` builds only the re-exported pure GTK4 reader and layout model with no `iced` dependency. |
+| `iced-gtk-theme` `theme` | yes | Enables the extended iced palette and generic style helpers; optional `iced` 0.14 with the same minimal feature set. |
+| `iced-gtk-theme` none | no | `--no-default-features` builds only the pure GTK4 reader, color parser, layout parser, and `Gtk4Colors` with no `iced` dependency. |
 
 ## Usage
 
+For another iced app that only needs the theme:
+
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.3.0" }
+iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0", package = "iced-gtk-theme" }
+```
+
+```rust
+use iced_gtk_theme::{read_gtk4_appearance, theme_for_appearance};
+
+let appearance = read_gtk4_appearance(&config_home);
+let theme = theme_for_appearance(&appearance);
+
+// Widgets use the same crate-owned styles:
+// container(body).style(iced_gtk_theme::content_card)
+// text_input("", value).style(iced_gtk_theme::input_style)
+```
+
+The crate owns all palette math, surface tokens, radii, and widget styles;
+consumers only choose layout and which semantic style to apply.
+
+For the header bar crate:
+
+```toml
+[dependencies]
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0" }
 ```
 
 ```rust
@@ -147,7 +175,7 @@ For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.3.0", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0", default-features = false }
 ```
 
 ## Prerequisites and platform

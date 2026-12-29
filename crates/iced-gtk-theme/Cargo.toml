@@ -1,0 +1,33 @@
+[package]
+name = "iced-gtk-theme"
+version = "0.1.0"
+description = "GTK4 palette reader and sober COSMIC/GNOME-style iced theme"
+keywords = [ "wayland", "gtk4", "theme", "iced" ]
+categories = [ "gui" ]
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-or-later"
+authors = [ "skea999" ]
+repository = "https://github.com/skea999/iced-headerbar"
+
+[lib]
+name = "iced_gtk_theme"
+path = "src/lib.rs"
+
+[features]
+default = [ "theme" ]
+theme = [ "dep:iced" ]
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = [
+  "tiny-skia",
+  "wayland",
+  "thread-pool",
+], optional = true }
+rustix = { version = "1", features = [ "fs" ] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,6 +1,6 @@
 [package]
 name = "iced-headerbar"
-version = "0.3.0"
+version = "0.4.0"
 description = "Reusable client-side iced header bar and pure GTK4 appearance reader"
 keywords = [ "wayland", "gtk4", "headerbar", "iced" ]
 categories = [ "gui" ]
@@ -16,7 +16,7 @@ path = "src/lib.rs"
 
 [features]
 default = [ "widget" ]
-widget = [ "dep:iced" ]
+widget = [ "dep:iced", "iced-gtk-theme/theme" ]
 
 [dependencies]
 iced = { version = "0.14.0", default-features = false, features = [
@@ -24,6 +24,9 @@ iced = { version = "0.14.0", default-features = false, features = [
   "wayland",
   "thread-pool",
 ], optional = true }
+iced-gtk-theme = { path = "crates/iced-gtk-theme", version = "0.1.0", default-features = false }
+
+[dev-dependencies]
 rustix = { version = "1", features = [ "fs" ] }
 
 [lints.rust]
@@ -33,3 +36,4 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [workspace]
+members = [ "crates/iced-gtk-theme" ]

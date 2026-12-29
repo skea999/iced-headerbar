@@ -42,7 +42,7 @@ rust_group() {
   run cargo fmt --all -- --check
   run sh scripts/test-gate.sh
   step "cargo doc"
-  if ! RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features; then STATUS=1; fi
+  if ! RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps --all-features; then STATUS=1; fi
 }
 
 repo_group() {
@@ -120,6 +120,7 @@ sbom_group() {
     mkdir -p "$SBOM_WORK"
     cp Cargo.toml Cargo.lock rust-toolchain.toml "$SBOM_WORK/"
     cp -R src "$SBOM_WORK/src"
+    cp -R crates "$SBOM_WORK/crates"
     if cargo cyclonedx --manifest-path "$SBOM_WORK/Cargo.toml" \
       --format json --all --override-filename iced-headerbar --quiet \
       >"$RUN_DIR/sbom/cyclonedx.log" 2>&1; then

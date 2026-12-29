@@ -646,10 +646,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "iced-headerbar"
-version = "0.3.0"
+name = "iced-gtk-theme"
+version = "0.1.0"
 dependencies = [
  "iced",
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "iced-headerbar"
+version = "0.4.0"
+dependencies = [
+ "iced",
+ "iced-gtk-theme",
  "rustix 1.1.6",
 ]
 

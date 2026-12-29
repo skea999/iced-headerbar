@@ -20,17 +20,15 @@
 //! [`iced_theme`]. Cache the appearance in application state instead of
 //! reading per frame.
 
-mod color;
-pub mod gtk4;
 #[cfg(feature = "widget")]
 pub mod header;
-pub mod layout;
 #[cfg(feature = "widget")]
 pub mod theme;
 
-pub use gtk4::{Gtk4Appearance, Gtk4Colors, read_gtk4_appearance};
 #[cfg(feature = "widget")]
 pub use header::{CONTROL_RADIUS, CONTROL_SIZE, HEADER_HEIGHT, HEADER_RADIUS, HeaderBar};
-pub use layout::{WindowButton, WindowButtonLayout};
+pub use iced_gtk_theme::{
+    Gtk4Appearance, Gtk4Colors, WindowButton, WindowButtonLayout, read_gtk4_appearance,
+};
 #[cfg(feature = "widget")]
 pub use theme::{header_bar_style, header_button_style, iced_theme, parse_color};

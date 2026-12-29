@@ -32,9 +32,10 @@ check: container artifacts-dirs
 
 fmt: container artifacts-dirs
 	rm -rf artifacts/format-work
-	$(DOCKER_RUN) $(CONTAINER) sh -c 'mkdir -p "$$HOME" /work/artifacts/format-work && cp -R /work/Cargo.toml /work/Cargo.lock /work/rust-toolchain.toml /work/rustfmt.toml /work/src /work/tests /work/artifacts/format-work/ && cd /work/artifacts/format-work && cargo fmt --all && chmod -R u+rwX /work/artifacts/format-work'
+	$(DOCKER_RUN) $(CONTAINER) sh -c 'mkdir -p "$$HOME" /work/artifacts/format-work && cp -R /work/Cargo.toml /work/Cargo.lock /work/rust-toolchain.toml /work/rustfmt.toml /work/src /work/tests /work/crates /work/artifacts/format-work/ && cd /work/artifacts/format-work && cargo fmt --all && chmod -R u+rwX /work/artifacts/format-work'
 	cp -R artifacts/format-work/src/. src/
 	cp -R artifacts/format-work/tests/. tests/
+	cp -R artifacts/format-work/crates/. crates/
 	rm -rf artifacts/format-work
 
 clean:

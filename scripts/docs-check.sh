@@ -23,6 +23,18 @@ LOCK_VERSION=$(awk '
 ' Cargo.lock)
 [ "$LOCK_VERSION" = "$VERSION" ] ||
   fail "Cargo.lock version ($LOCK_VERSION) does not match Cargo.toml ($VERSION)"
+GTK_THEME_VERSION=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' crates/iced-gtk-theme/Cargo.toml | head -1)
+GTK_THEME_LOCK_VERSION=$(awk '
+  /^name = "iced-gtk-theme"$/ { in_pkg = 1; next }
+  in_pkg && /^version = "/ {
+    gsub(/^version = "/, "")
+    gsub(/"$/, "")
+    print
+    exit
+  }
+' Cargo.lock)
+[ "$GTK_THEME_LOCK_VERSION" = "$GTK_THEME_VERSION" ] ||
+  fail "Cargo.lock iced-gtk-theme version ($GTK_THEME_LOCK_VERSION) does not match Cargo.toml ($GTK_THEME_VERSION)"
 grep -qF "tag = \"v$VERSION\"" README.md ||
   fail "README.md does not mention pinned tag v$VERSION"
 grep -qF 'GPL-3.0-or-later' Cargo.toml ||

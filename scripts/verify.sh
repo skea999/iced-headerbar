@@ -14,9 +14,12 @@ sh scripts/docs-check.sh
 
 printf '\n==> release build\n'
 cargo clean --release
-cargo build --release --locked
+cargo build --release --workspace --locked
 
 printf '\n==> package smoke\n'
-cargo package --locked --allow-dirty --no-verify --target-dir "$ROOT/artifacts/target"
+# The theme crate is standalone-packageable; iced-headerbar references it by
+# path inside this workspace, so its package smoke is the workspace release
+# build above instead of crates.io dependency resolution.
+cargo package --locked --allow-dirty --no-verify --target-dir "$ROOT/artifacts/target" -p iced-gtk-theme
 
 printf '\n==> verify: PASS\n'

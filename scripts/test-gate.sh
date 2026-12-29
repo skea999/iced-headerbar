@@ -11,5 +11,5 @@ export RUSTC_WORKSPACE_WRAPPER=clippy-driver
 export CLIPPY_ARGS=-Dwarnings
 export RUST_MIN_STACK=16777216
 
-cargo test --all-targets --locked
-cargo test --all-targets --locked --no-default-features
+cargo test --workspace --all-targets --locked
+cargo test --workspace --all-targets --locked --no-default-features
