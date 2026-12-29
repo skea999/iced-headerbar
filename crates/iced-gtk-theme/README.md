@@ -17,7 +17,7 @@ Pure GTK4 appearance reader and shared COSMIC/GNOME-style theme for
 
 ```toml
 [dependencies]
-iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0", package = "iced-gtk-theme" }
+iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1", package = "iced-gtk-theme" }
 ```
 
 ```rust

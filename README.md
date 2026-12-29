@@ -115,7 +115,7 @@ For another iced app that only needs the theme:
 
 ```toml
 [dependencies]
-iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0", package = "iced-gtk-theme" }
+iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1", package = "iced-gtk-theme" }
 ```
 
 ```rust
@@ -136,7 +136,7 @@ For the header bar crate:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1" }
 ```
 
 ```rust
@@ -175,7 +175,7 @@ For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.0", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1", default-features = false }
 ```
 
 ## Prerequisites and platform
