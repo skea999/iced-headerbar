@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "iced-gtk-theme"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "rustix 1.1.6",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "iced-headerbar"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "iced",
  "iced-gtk-theme",

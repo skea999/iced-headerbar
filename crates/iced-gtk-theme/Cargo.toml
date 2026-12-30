@@ -1,6 +1,6 @@
 [package]
 name = "iced-gtk-theme"
-version = "0.1.0"
+version = "0.1.1"
 description = "GTK4 palette reader and sober COSMIC/GNOME-style iced theme"
 keywords = [ "wayland", "gtk4", "theme", "iced" ]
 categories = [ "gui" ]

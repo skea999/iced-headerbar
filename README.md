@@ -52,6 +52,13 @@ values, duplicate keys last-wins; malformed or differently named sections end
 only; quoted strings, comments, selectors, `@media`, and `@supports` blocks do
 not contribute declarations):
 
+- `@import` of local same-directory CSS files (for example GTK4 wrapper CSS
+  importing `dank-colors.css`) is resolved before parsing: `@import
+  url("name.css");` and `@import "name.css";` are supported. Only simple
+  filenames in `gtk-4.0/` are accepted; traversal, absolute paths, symlinks,
+  non-regular files, oversized files, missing files, and unsupported media
+  queries are ignored. Imports are bounded to 8 levels, 16 files, and 4 MiB
+  total; imported definitions appear before the importing stylesheet.
 - `@define-color` top-level palette variables. Priority per channel:
   - background: `headerbar_bg_color` > `window_bg_color` > `theme_bg_color`
   - foreground: `headerbar_fg_color` > `window_fg_color` > `theme_fg_color`
@@ -75,7 +82,10 @@ not contribute declarations):
 - `color-scheme: dark|light` in top-level CSS or inside `:root { ... }`
   overrides `gtk-application-prefer-dark-theme`; property matching is
   ASCII-case-insensitive, declarations are last-wins, and `//` lines are
-  ignored as text. Malformed or unsupported values do not override.
+  ignored as text. Malformed or unsupported values do not override. When
+  `color-scheme` is absent, the extracted background color selects dark mode
+  when its luminance is below 50%, so a wrapper importing a partial shell
+  palette still gets the right fallback.
 
 A complete `gtk.css` palette produces the custom `gtk4` iced theme. Otherwise a
 present GTK4 configuration with `dark == false` uses `Theme::Light`; missing or
@@ -91,9 +101,11 @@ dark configuration uses `Theme::Dark`.
   paths, `.`/`..`, symlinks (at any component), non-UTF-8 path components on
   Unix are handled safely (non-UTF-8 components are traversed as bytes), and
   non-regular files are rejected.
-- Each file is read no-follow, nonblocking, and non-ctty, must be a regular
-  file, and is capped at 1 MiB. Oversized files are rejected before reading
-  their contents. Invalid UTF-8 is treated as absent.
+- Each file (including each resolved CSS import) is read no-follow,
+  nonblocking, and non-ctty, must be a regular file, and is capped at 1 MiB.
+  Oversized files are rejected before reading their contents. CSS imports are
+  bounded to 8 levels, 16 files, and 4 MiB total. Invalid UTF-8 is treated as
+  absent.
 - `present` is true when at least one valid file was read; an empty valid file
   still sets `present = true`. Invalid paths, symlinks, FIFOs, directories,
   oversized files, and read errors fall back per file to defaults or `None`.
@@ -115,7 +127,7 @@ For another iced app that only needs the theme:
 
 ```toml
 [dependencies]
-iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1", package = "iced-gtk-theme" }
+iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2", package = "iced-gtk-theme" }
 ```
 
 ```rust
@@ -136,7 +148,7 @@ For the header bar crate:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2" }
 ```
 
 ```rust
@@ -175,7 +187,7 @@ For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2", default-features = false }
 ```
 
 ## Prerequisites and platform

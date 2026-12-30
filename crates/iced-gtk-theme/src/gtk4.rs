@@ -21,6 +21,12 @@ use crate::layout::WindowButtonLayout;
 
 /// Maximum bytes accepted from each GTK4 configuration file.
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
+/// Maximum nesting depth for local CSS `@import` files.
+const MAX_IMPORT_DEPTH: usize = 8;
+/// Maximum number of local CSS files imported from `gtk.css`.
+const MAX_IMPORT_FILES: usize = 16;
+/// Maximum bytes accepted across `gtk.css` and all imported CSS files.
+const MAX_IMPORT_BYTES: usize = 4 * MAX_CONFIG_BYTES;
 
 /// Resolution depth cap for color references and nested color functions.
 const MAX_COLOR_REF_DEPTH: usize = 32;
@@ -110,10 +116,14 @@ fn read_gtk4_files(config_home: &Path) -> (Option<String>, Option<String>) {
     ) else {
         return (None, None);
     };
-    (
-        read_text_file(&dir, SETTINGS_FILE),
-        read_text_file(&dir, CSS_FILE),
-    )
+    let settings = read_text_file(&dir, SETTINGS_FILE);
+    let css = read_text_file(&dir, CSS_FILE).map(|css| {
+        let mut stack = vec![CSS_FILE.to_owned()];
+        let mut imports = 0_usize;
+        let mut total = css.len();
+        expand_css_imports(&dir, &css, 0, &mut stack, &mut imports, &mut total)
+    });
+    (settings, css)
 }
 
 fn read_text_file(dir: &OwnedFd, file_name: &str) -> Option<String> {
@@ -147,6 +157,199 @@ fn read_text_file(dir: &OwnedFd, file_name: &str) -> Option<String> {
         }
     }
     String::from_utf8(bytes).ok()
+}
+
+/// Resolve local top-level CSS `@import` files inside the `gtk-4.0`
+/// directory and prepend their cleaned contents before the importing sheet.
+/// Imports are optional: unsupported, missing, or unsafe targets are skipped
+/// so a shell-owned wrapper can import its palette while still leaving the
+/// rest of the stylesheet readable.
+fn expand_css_imports(
+    dir: &OwnedFd,
+    css: &str,
+    depth: usize,
+    stack: &mut Vec<String>,
+    imports: &mut usize,
+    total: &mut usize,
+) -> String {
+    if depth >= MAX_IMPORT_DEPTH {
+        return css.to_owned();
+    }
+    let cleaned = strip_css_comments(css);
+    let bytes = cleaned.as_bytes();
+    let mut imported = String::new();
+    let mut index = 0;
+    let mut quote: Option<u8> = None;
+    let mut brace_depth = 0_usize;
+    while index < bytes.len() {
+        if consume_quoted(bytes, &mut index, &mut quote) {
+            continue;
+        }
+        match bytes[index] {
+            b'"' | b'\'' => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
+            b'{' => {
+                brace_depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                index += 1;
+            }
+            b'@' if brace_depth == 0 => {
+                if let Some((end, statement)) = css_import_statement(&cleaned, index) {
+                    if let Some(name) = parse_css_import_name(statement)
+                        && let Some(text) =
+                            read_css_import(dir, &name, depth + 1, stack, imports, total)
+                    {
+                        imported.push_str(&text);
+                        if !imported.ends_with('\n') {
+                            imported.push('\n');
+                        }
+                    }
+                    index = end;
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    if imported.is_empty() {
+        cleaned.into_owned()
+    } else {
+        let mut combined = imported;
+        combined.push_str(&cleaned);
+        combined
+    }
+}
+
+fn read_css_import(
+    dir: &OwnedFd,
+    name: &str,
+    depth: usize,
+    stack: &mut Vec<String>,
+    imports: &mut usize,
+    total: &mut usize,
+) -> Option<String> {
+    if depth >= MAX_IMPORT_DEPTH
+        || *imports >= MAX_IMPORT_FILES
+        || stack.iter().any(|item| item == name)
+    {
+        return None;
+    }
+    let text = read_text_file(dir, name)?;
+    if total.saturating_add(text.len()) > MAX_IMPORT_BYTES {
+        return None;
+    }
+    *imports += 1;
+    *total += text.len();
+    stack.push(name.to_owned());
+    let expanded = expand_css_imports(dir, &text, depth, stack, imports, total);
+    stack.pop();
+    Some(expanded)
+}
+
+fn css_import_statement(css: &str, start: usize) -> Option<(usize, &str)> {
+    let rest = css.get(start..)?;
+    let prefix = rest.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("@import") {
+        return None;
+    }
+    if rest
+        .as_bytes()
+        .get(7)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return None;
+    }
+    let bytes = css.as_bytes();
+    let mut index = start + 7;
+    let mut quote: Option<u8> = None;
+    let mut paren_depth = 0_usize;
+    while index < bytes.len() {
+        if consume_quoted(bytes, &mut index, &mut quote) {
+            continue;
+        }
+        match bytes[index] {
+            b'"' | b'\'' => {
+                quote = Some(bytes[index]);
+                index += 1;
+            }
+            b'(' => {
+                paren_depth += 1;
+                index += 1;
+            }
+            b')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                index += 1;
+            }
+            b';' if paren_depth == 0 => {
+                return css
+                    .get(start + 7..index)
+                    .map(|statement| (index + 1, statement));
+            }
+            b'{' | b'}' if paren_depth == 0 => return None,
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn parse_css_import_name(statement: &str) -> Option<String> {
+    let statement = statement.trim();
+    let (name, rest) = if statement
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("url("))
+    {
+        let after = statement.get(4..)?;
+        let close = after.find(')')?;
+        let inner = after.get(..close)?.trim();
+        let rest = after.get(close + 1..)?.trim();
+        (strip_css_quotes(inner)?.to_owned(), rest)
+    } else {
+        let quote = statement
+            .chars()
+            .next()
+            .filter(|ch| matches!(ch, '"' | '\''));
+        let quote = quote?;
+        let after = statement.get(1..)?;
+        let close = after.find(quote)?;
+        let inner = after.get(..close)?;
+        let rest = after.get(close + 1..)?.trim();
+        (inner.to_owned(), rest)
+    };
+    if !rest.is_empty() || !valid_css_import_name(&name) {
+        return None;
+    }
+    Some(name)
+}
+
+fn strip_css_quotes(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    if trimmed.len() >= 2 {
+        let bytes = trimmed.as_bytes();
+        let double = bytes.first() == Some(&b'"') && bytes.last() == Some(&b'"');
+        let single = bytes.first() == Some(&b'\'') && bytes.last() == Some(&b'\'');
+        if double || single {
+            return trimmed.get(1..trimmed.len() - 1).map(str::trim);
+        }
+    }
+    Some(trimmed)
+}
+
+fn valid_css_import_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes != b"."
+        && bytes != b".."
+        && !bytes.contains(&b'/')
+        && !bytes.contains(&0)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn open_config_root(config_home: &Path) -> Option<OwnedFd> {
@@ -281,7 +484,23 @@ fn parse_gtk_css(css: &str) -> (Option<bool>, Option<Gtk4Colors>) {
         }
     });
     let colors = build_colors(&definitions);
-    (color_scheme, colors)
+    let inferred = inferred_dark(&definitions);
+    (color_scheme.or(inferred), colors)
+}
+
+/// Infer dark mode from the palette background when `color-scheme` is absent.
+/// Shell wrappers often only `@import` a palette whose supporting colors are
+/// incomplete, so the background still has to select the dark fallback.
+fn inferred_dark(definitions: &BTreeMap<&str, &str>) -> Option<bool> {
+    let background = first_color(
+        definitions,
+        &["headerbar_bg_color", "window_bg_color", "theme_bg_color"],
+    )?;
+    let rgba = parse_hex(&background)?;
+    let luminance = 0.2126 * f64::from(rgba.red)
+        + 0.7152 * f64::from(rgba.green)
+        + 0.0722 * f64::from(rgba.blue);
+    Some(luminance < 127.5)
 }
 
 fn consume_quoted(bytes: &[u8], index: &mut usize, quote: &mut Option<u8>) -> bool {

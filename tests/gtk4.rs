@@ -899,6 +899,96 @@ fn empty_files_count_as_present_and_empty_config_path_is_rejected() {
     );
 }
 
+#[test]
+fn css_import_reads_local_shell_palette() {
+    let home = case("css-import");
+    let dir = home.join("gtk-4.0");
+    write(
+        &dir.join("dank-colors.css"),
+        r#"
+/* shell palette */
+@define-color window_bg_color #1d211b;
+@define-color window_fg_color #e0e4db;
+@define-color accent_bg_color #4caf50;
+@define-color success_color #9ece6a;
+@define-color warning_color #e0af68;
+@define-color error_bg_color #f2b8b5;
+"#,
+    );
+    write_gtk4(
+        &home,
+        "[Settings]\ngtk-theme-name=Adwaita\n",
+        "@import url(\"dank-colors.css\");\n:root { color-scheme: dark; }\n",
+    );
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.present);
+    assert!(appearance.dark);
+    let colors = appearance.colors.expect("imported palette");
+    assert_eq!(colors.background, "#1d211b");
+    assert_eq!(colors.foreground, "#e0e4db");
+    assert_eq!(colors.primary, "#4caf50");
+    assert_eq!(colors.error, "#f2b8b5");
+
+    // Quoted-string imports also work.
+    write_gtk4(&home, "", "@import \"dank-colors.css\";\n");
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.dark);
+    assert_eq!(
+        appearance.colors.expect("quoted import palette").background,
+        "#1d211b"
+    );
+}
+
+#[test]
+fn incomplete_imported_palette_still_infers_dark_mode() {
+    let home = case("css-import-incomplete");
+    write(
+        &home.join("gtk-4.0/dank-colors.css"),
+        "@define-color window_bg_color #1d211b;\n@define-color window_fg_color #e0e4db;\n@define-color accent_bg_color #4caf50;\n@define-color error_bg_color #f2b8b5;\n",
+    );
+    write_gtk4(&home, "", "@import url(\"dank-colors.css\");\n");
+    let appearance = read_gtk4_appearance(&home);
+    assert!(appearance.dark);
+    assert!(appearance.colors.is_none());
+}
+
+#[test]
+fn css_import_rejects_unsafe_targets_and_bounds_cycles() {
+    use std::os::unix::fs::symlink;
+
+    let home = case("css-import-unsafe");
+    let dir = home.join("gtk-4.0");
+    write(&home.join("outside.css"), &full_palette("#123456"));
+    for css in [
+        "@import url(\"../outside.css\");\n",
+        "@import url(\"/etc/passwd\");\n",
+        "@import url(\"missing.css\");\n",
+        "@import url(\"dank-colors.css\") screen;\n",
+    ] {
+        write_gtk4(&home, "", css);
+        assert!(
+            read_gtk4_appearance(&home).colors.is_none(),
+            "unsafe import accepted: {css}"
+        );
+    }
+    symlink(home.join("outside.css"), dir.join("linked.css")).expect("symlink import");
+    write_gtk4(&home, "", "@import url(\"linked.css\");\n");
+    assert!(read_gtk4_appearance(&home).colors.is_none());
+
+    // Cyclic imports terminate and still expose the definitions they contain.
+    write(&dir.join("a.css"), "@import url(\"b.css\");\n");
+    write(
+        &dir.join("b.css"),
+        &format!("@import url(\"a.css\");\n{}", full_palette("#234567")),
+    );
+    write_gtk4(&home, "", "@import url(\"a.css\");\n");
+    let appearance = read_gtk4_appearance(&home);
+    assert_eq!(
+        appearance.colors.expect("cyclic palette").background,
+        "#234567"
+    );
+}
+
 fn full_palette(background: &str) -> String {
     format!(
         "@define-color headerbar_bg_color {background};\n{}",

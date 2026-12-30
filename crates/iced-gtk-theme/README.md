@@ -4,8 +4,11 @@ Pure GTK4 appearance reader and shared COSMIC/GNOME-style theme for
 [iced](https://iced.rs) 0.14 applications.
 
 - Reads `${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini` and
-  `gtk-4.0/gtk.css` with bounded, no-follow Rust readers; no GTK/C bindings and
-  no `unsafe`.
+  `gtk-4.0/gtk.css` (including bounded local same-directory CSS `@import`s)
+  with bounded, no-follow Rust readers; no GTK/C bindings and no `unsafe`.
+- Resolves local same-directory CSS `@import` files with bounded no-follow
+  reads, and infers dark mode from the background color when `color-scheme` is
+  absent.
 - Converts the six extracted GTK4 colors (`background`, `foreground`, `primary`,
   `success`, `warning`, `error`) into a tinted extended iced palette with
   Light/Dark fallback.
@@ -17,7 +20,7 @@ Pure GTK4 appearance reader and shared COSMIC/GNOME-style theme for
 
 ```toml
 [dependencies]
-iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.1", package = "iced-gtk-theme" }
+iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2", package = "iced-gtk-theme" }
 ```
 
 ```rust
