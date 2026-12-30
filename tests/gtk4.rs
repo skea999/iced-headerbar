@@ -940,7 +940,7 @@ fn css_import_reads_local_shell_palette() {
 }
 
 #[test]
-fn incomplete_imported_palette_still_infers_dark_mode() {
+fn incomplete_imported_palette_derives_success_and_warning() {
     let home = case("css-import-incomplete");
     write(
         &home.join("gtk-4.0/dank-colors.css"),
@@ -949,7 +949,12 @@ fn incomplete_imported_palette_still_infers_dark_mode() {
     write_gtk4(&home, "", "@import url(\"dank-colors.css\");\n");
     let appearance = read_gtk4_appearance(&home);
     assert!(appearance.dark);
-    assert!(appearance.colors.is_none());
+    let colors = appearance.colors.expect("derived DMS palette");
+    assert_eq!(colors.background, "#1d211b");
+    assert_eq!(colors.primary, "#4caf50");
+    assert_eq!(colors.success, "#4caf50");
+    assert_eq!(colors.warning, "#9fb483");
+    assert_eq!(colors.error, "#f2b8b5");
 }
 
 #[test]

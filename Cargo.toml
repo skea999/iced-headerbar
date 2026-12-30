@@ -1,6 +1,6 @@
 [package]
 name = "iced-headerbar"
-version = "0.4.2"
+version = "0.4.3"
 description = "Reusable client-side iced header bar and pure GTK4 appearance reader"
 keywords = [ "wayland", "gtk4", "headerbar", "iced" ]
 categories = [ "gui" ]
@@ -24,7 +24,7 @@ iced = { version = "0.14.0", default-features = false, features = [
   "wayland",
   "thread-pool",
 ], optional = true }
-iced-gtk-theme = { path = "crates/iced-gtk-theme", version = "0.1.1", default-features = false }
+iced-gtk-theme = { path = "crates/iced-gtk-theme", version = "0.1.2", default-features = false }
 
 [dev-dependencies]
 rustix = { version = "1", features = [ "fs" ] }

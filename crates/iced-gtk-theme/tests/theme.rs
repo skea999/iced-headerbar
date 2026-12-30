@@ -119,7 +119,7 @@ fn imported_shell_palette_yields_a_dark_theme_without_color_scheme() {
     std::fs::create_dir_all(&gtk4).expect("create gtk4 dir");
     std::fs::write(
         gtk4.join("dank-colors.css"),
-        "@define-color window_bg_color #1d211b;\n@define-color window_fg_color #e0e4db;\n@define-color accent_bg_color #4caf50;\n@define-color success_color #9ece6a;\n@define-color warning_color #e0af68;\n@define-color error_bg_color #f2b8b5;\n",
+        "@define-color window_bg_color #1d211b;\n@define-color window_fg_color #e0e4db;\n@define-color accent_bg_color #4caf50;\n@define-color error_bg_color #f2b8b5;\n",
     )
     .expect("write palette");
     std::fs::write(
@@ -134,6 +134,7 @@ fn imported_shell_palette_yields_a_dark_theme_without_color_scheme() {
         theme.palette().background,
         Color::from_rgb8(0x1d, 0x21, 0x1b)
     );
+    assert_eq!(theme.palette().primary, Color::from_rgb8(0x4c, 0xaf, 0x50));
     assert!(theme.extended_palette().is_dark);
     let _ = std::fs::remove_dir_all(&home);
 }

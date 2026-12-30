@@ -63,12 +63,14 @@ not contribute declarations):
   - background: `headerbar_bg_color` > `window_bg_color` > `theme_bg_color`
   - foreground: `headerbar_fg_color` > `window_fg_color` > `theme_fg_color`
   - primary: `accent_bg_color` > `theme_selected_bg_color`
-  - success: `success_color`
-  - warning: `warning_color`
+  - success: `success_color` > `success_bg_color`, else derived from `primary`
+  - warning: `warning_color`, else derived as `mix(error, primary, 0.5)`
   - error: `destructive_bg_color` > `error_bg_color` > `error_color`
   A preferred name that is missing or resolves to an invalid color falls
-  through to the next name in its group. All six normalized values are
-  required for `Gtk4Appearance::colors`; otherwise `colors` is `None`.
+  through to the next name in its group. Background, foreground, primary and
+  error are required; when success/warning are missing the shared shell
+  derivations keep DMS/Matugen palettes usable. Without the four required
+  colors `colors` is `None`.
 - Supported color expressions: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, CSS
   named colors, `transparent`, `rgb()`/`rgba()` with comma or space syntax
   (including `/ alpha`), `alpha(color, ratio)` (multiplies the existing alpha
@@ -127,7 +129,7 @@ For another iced app that only needs the theme:
 
 ```toml
 [dependencies]
-iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2", package = "iced-gtk-theme" }
+iced-gtk-theme = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.3", package = "iced-gtk-theme" }
 ```
 
 ```rust
@@ -148,7 +150,7 @@ For the header bar crate:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2" }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.3" }
 ```
 
 ```rust
@@ -187,7 +189,7 @@ For a pure reader without iced:
 
 ```toml
 [dependencies]
-iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.2", default-features = false }
+iced-headerbar = { git = "https://github.com/skea999/iced-headerbar", tag = "v0.4.3", default-features = false }
 ```
 
 ## Prerequisites and platform

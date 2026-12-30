@@ -743,12 +743,16 @@ fn build_colors(definitions: &BTreeMap<&str, &str>) -> Option<Gtk4Colors> {
         &["headerbar_fg_color", "window_fg_color", "theme_fg_color"],
     )?;
     let primary = first_color(definitions, &["accent_bg_color", "theme_selected_bg_color"])?;
-    let success = first_color(definitions, &["success_color"])?;
-    let warning = first_color(definitions, &["warning_color"])?;
     let error = first_color(
         definitions,
         &["destructive_bg_color", "error_bg_color", "error_color"],
     )?;
+    // DMS/Matugen palettes omit success/warning; derive them the same way the
+    // shell snapshot does (success = primary, warning = half error/primary).
+    let success = first_color(definitions, &["success_color", "success_bg_color"])
+        .unwrap_or_else(|| primary.clone());
+    let warning = first_color(definitions, &["warning_color"])
+        .unwrap_or_else(|| mix_hex(&error, &primary, 0.5).unwrap_or_else(|| error.clone()));
     Some(Gtk4Colors {
         background,
         foreground,
@@ -757,6 +761,25 @@ fn build_colors(definitions: &BTreeMap<&str, &str>) -> Option<Gtk4Colors> {
         warning,
         error,
     })
+}
+
+fn mix_hex(first: &str, second: &str, weight: f32) -> Option<String> {
+    let first = parse_hex(first)?;
+    let second = parse_hex(second)?;
+    let mix = |left: u8, right: u8| -> u8 {
+        (f32::from(left).mul_add(1.0 - weight, f32::from(right) * weight))
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Some(
+        Rgba {
+            red: mix(first.red, second.red),
+            green: mix(first.green, second.green),
+            blue: mix(first.blue, second.blue),
+            alpha: mix(first.alpha, second.alpha),
+        }
+        .to_hex(),
+    )
 }
 
 fn first_color(definitions: &BTreeMap<&str, &str>, names: &[&str]) -> Option<String> {
